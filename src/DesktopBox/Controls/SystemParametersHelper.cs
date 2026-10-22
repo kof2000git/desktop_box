@@ -15,11 +15,16 @@ public static class SystemParametersHelper
         {
             var screens = AllScreens;
             if (screens.Count == 0) return SystemParameters.WorkArea;
-            return new Rect(
-                screens.Min(s => s.Left),
-                screens.Min(s => s.Top),
-                screens.Max(s => s.Right) - screens.Min(s => s.Left),
-                screens.Max(s => s.Bottom) - screens.Min(s => s.Top));
+            double minLeft = double.MaxValue, minTop = double.MaxValue;
+            double maxRight = double.MinValue, maxBottom = double.MinValue;
+            foreach (var s in screens)
+            {
+                if (s.Left < minLeft) minLeft = s.Left;
+                if (s.Top < minTop) minTop = s.Top;
+                if (s.Right > maxRight) maxRight = s.Right;
+                if (s.Bottom > maxBottom) maxBottom = s.Bottom;
+            }
+            return new Rect(minLeft, minTop, maxRight - minLeft, maxBottom - minTop);
         }
     }
 

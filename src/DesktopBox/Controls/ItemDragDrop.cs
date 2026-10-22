@@ -22,11 +22,12 @@ public static class ItemDragDrop
     {
         var data = new DataObject();
         var allItems = new List<BoxItem> { item };
+        var seenIds = new HashSet<Guid> { item.Id };
         if (additionalSelectedItems is not null)
         {
             foreach (var extra in additionalSelectedItems)
             {
-                if (!allItems.Any(x => x.Id == extra.Id))
+                if (seenIds.Add(extra.Id))
                     allItems.Add(extra);
             }
         }

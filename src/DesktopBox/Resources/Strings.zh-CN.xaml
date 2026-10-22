@@ -98,6 +98,7 @@
     <s:String x:Key="verb.explore">资源管理器中浏览</s:String>
     <s:String x:Key="verb.find">查找</s:String>
 
+    <s:String x:Key="drag.itemsCount">共 {0} 个项目</s:String>
 
     <!-- 对话框消息({0}/{1} 由 string.Format 填充)-->
     <s:String x:Key="dialog.renameBox.title">重命名盒子</s:String>

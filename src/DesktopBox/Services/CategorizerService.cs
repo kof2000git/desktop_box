@@ -33,7 +33,7 @@ public class CategorizerService : ICategorizerService
         ["其他"] = Other,
     };
 
-    private static readonly HashSet<string> Docs = new()
+    private static readonly HashSet<string> Docs = new(StringComparer.OrdinalIgnoreCase)
     { ".doc", ".docx", ".pdf", ".txt", ".xls", ".xlsx", ".ppt", ".pptx", ".csv", ".rtf", ".md", ".wps", ".et", ".dps", ".odt", ".ods", ".odp",
       // 代码/脚本/标记/配置文件:归「文档」。开发者桌面常见,否则会落到「其他」标签找不到。
       ".py", ".pyw", ".js", ".mjs", ".ts", ".jsx", ".tsx", ".java", ".jar", ".class",
@@ -44,19 +44,19 @@ public class CategorizerService : ICategorizerService
       ".json", ".xml", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".env",
       ".sql", ".graphql", ".proto" };
 
-    private static readonly HashSet<string> Imgs = new()
+    private static readonly HashSet<string> Imgs = new(StringComparer.OrdinalIgnoreCase)
     { ".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".ico", ".tiff", ".tif", ".svg", ".heic" };
 
-    private static readonly HashSet<string> Arcs = new()
+    private static readonly HashSet<string> Arcs = new(StringComparer.OrdinalIgnoreCase)
     { ".zip", ".rar", ".7z", ".tar", ".gz", ".bz2", ".iso", ".cab" };
 
-    private static readonly HashSet<string> Vids = new()
+    private static readonly HashSet<string> Vids = new(StringComparer.OrdinalIgnoreCase)
     { ".mp4", ".avi", ".mkv", ".mov", ".wmv", ".flv", ".ts", ".m4v", ".rmvb", ".rm" };
 
-    private static readonly HashSet<string> Auds = new()
+    private static readonly HashSet<string> Auds = new(StringComparer.OrdinalIgnoreCase)
     { ".mp3", ".wav", ".flac", ".aac", ".ogg", ".wma", ".m4a", ".ape", ".mka", ".opus", ".aiff", ".mid", ".midi" };
 
-    private static readonly HashSet<string> Apps = new()
+    private static readonly HashSet<string> Apps = new(StringComparer.OrdinalIgnoreCase)
     { ".exe", ".msi", ".bat", ".cmd", ".ps1", ".appref-ms", ".scr", ".appx", ".msix" };
 
     public string Categorize(string path)
@@ -65,9 +65,9 @@ public class CategorizerService : ICategorizerService
         {
             if (Directory.Exists(path)) return FolderCat;
 
-            var ext = Path.GetExtension(path).ToLowerInvariant();
+            var ext = Path.GetExtension(path);
             // 快捷方式独立成类:只有指向文件夹的快捷方式仍归「文件夹」,其余一律归「快捷方式」
-            if (ext == ".lnk")
+            if (string.Equals(ext, ".lnk", StringComparison.OrdinalIgnoreCase))
             {
                 var target = ShellLinkResolver.ResolveTarget(path);
                 if (!string.IsNullOrEmpty(target) && Directory.Exists(target))

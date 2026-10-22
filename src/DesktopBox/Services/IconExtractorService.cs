@@ -14,6 +14,7 @@ public class IconExtractorService : IIconExtractorService
 {
     private static readonly string CacheDir = AppPaths.IconCacheDir;
     private static readonly object SystemIconCacheGate = new();
+    private static bool _cacheDirEnsured;
 
     public string? Extract(string targetPath) => Extract(targetPath, forceRefresh: false);
 
@@ -23,7 +24,11 @@ public class IconExtractorService : IIconExtractorService
         try
         {
             if (string.IsNullOrEmpty(targetPath)) return null;
-            Directory.CreateDirectory(CacheDir);
+            if (!_cacheDirEnsured)
+            {
+                Directory.CreateDirectory(CacheDir);
+                _cacheDirEnsured = true;
+            }
 
             // 系统图标(Shell 虚拟项,如 ::{645FF040-...})用 PIDL 方式
             if (targetPath.StartsWith("::")) return ExtractSystemIcon(targetPath, forceRefresh);
