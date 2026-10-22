@@ -55,6 +55,46 @@ public class ReleaseConsistencyTests
         source.Should().NotContain("仅主显示器");
     }
 
+    [Fact]
+    public void Localization_AllDynamicResourceAndKeys_ExistInBothDictionaries()
+    {
+        var zhPath = FindRepositoryFile("src", "DesktopBox", "Resources", "Strings.zh-CN.xaml");
+        var enPath = FindRepositoryFile("src", "DesktopBox", "Resources", "Strings.en-US.xaml");
+
+        var zhText = File.ReadAllText(zhPath);
+        var enText = File.ReadAllText(enPath);
+
+        var zhKeys = System.Text.RegularExpressions.Regex.Matches(zhText, @"x:Key=""([^""]+)""")
+            .Select(m => m.Groups[1].Value).ToHashSet();
+        var enKeys = System.Text.RegularExpressions.Regex.Matches(enText, @"x:Key=""([^""]+)""")
+            .Select(m => m.Groups[1].Value).ToHashSet();
+
+        var srcDir = Path.GetDirectoryName(Path.GetDirectoryName(zhPath))!;
+        var usedKeys = new HashSet<string>();
+
+        foreach (var file in Directory.EnumerateFiles(srcDir, "*.*", SearchOption.AllDirectories))
+        {
+            if (file.Contains("bin") || file.Contains("obj")) continue;
+            if (!file.EndsWith(".xaml") && !file.EndsWith(".cs")) continue;
+
+            var content = File.ReadAllText(file);
+            foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(content, @"DynamicResource\s+([a-zA-Z0-9_\.\-]+)"))
+            {
+                usedKeys.Add(m.Groups[1].Value);
+            }
+            foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(content, @"localizer\[""([^""]+)""\]"))
+            {
+                usedKeys.Add(m.Groups[1].Value);
+            }
+        }
+
+        var missingInZh = usedKeys.Where(k => !zhKeys.Contains(k)).ToList();
+        var missingInEn = usedKeys.Where(k => !enKeys.Contains(k)).ToList();
+
+        missingInZh.Should().BeEmpty("all referenced localization keys must exist in Strings.zh-CN.xaml");
+        missingInEn.Should().BeEmpty("all referenced localization keys must exist in Strings.en-US.xaml");
+    }
+
     private static string ReadRepositoryFile(params string[] parts) =>
         File.ReadAllText(FindRepositoryFile(parts));
 
