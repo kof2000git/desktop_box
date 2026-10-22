@@ -51,9 +51,8 @@ public static class LogService
         _startMarkerWritten = true;
         try
         {
-            var proc = Process.GetCurrentProcess();
             Info("App.Startup",
-                $"==== start v{App.Version} pid={proc.Id} x64={Environment.Is64BitProcess} " +
+                $"==== start v{App.Version} pid={Environment.ProcessId} x64={Environment.Is64BitProcess} " +
                 $"OS={Environment.OSVersion} DataDir={Models.AppPaths.DataDir} ====");
         }
         catch { }

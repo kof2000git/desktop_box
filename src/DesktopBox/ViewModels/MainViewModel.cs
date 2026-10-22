@@ -1653,6 +1653,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
         Interlocked.Exchange(ref _debounce, null)?.Dispose();
         _localizer.LanguageChanged -= OnLanguageChanged;
         _shellChange.SystemIconChanged -= OnSystemIconChanged;
+        if (_desktopWatcher is not null)
+        {
+            _desktopWatcher.FileCreated -= HandleExternalFileCreated;
+            _desktopWatcher.FileDeleted -= HandleExternalFileDeleted;
+            _desktopWatcher.FileRenamed -= HandleExternalFileRenamed;
+            _desktopWatcher.Stop();
+        }
         GC.SuppressFinalize(this);
     }
 }

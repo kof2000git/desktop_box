@@ -176,9 +176,10 @@ public static class User32
         // 兜底:部分 Win11 环境 FindWindow("Progman") 返回0但窗口实际存在(实测 10.0.26200),
         // 用 EnumWindows 按类名查找绕过。否则 GetWorkerW 链路第一步就断,导致 reparent 失败。
         IntPtr found = IntPtr.Zero;
+        var sb = new System.Text.StringBuilder(256);
         EnumWindows((topHwnd, _) =>
         {
-            var sb = new System.Text.StringBuilder(256);
+            sb.Clear();
             GetClassName(topHwnd, sb, 256);
             if (sb.ToString() == "Progman") { found = topHwnd; return false; }
             return true;
@@ -190,29 +191,39 @@ public static class User32
     {
         // 缓存：0x052C 会让 Progman 新建 WorkerW，高频调用=狂建壁纸层窗口=桌面闪。
         // 缓存有效（IsWindow）直接返回；失效才重新 spawn，且 spawn 消息只发一次。
-        if (_cachedWorkerW != IntPtr.Zero && IsWindow(_cachedWorkerW))
-            return _cachedWorkerW;
-        var progman = GetProgman();
-        if (progman == IntPtr.Zero) return IntPtr.Zero;
-        SendMessageTimeout(progman, WM_SPAWN_WORKERW, IntPtr.Zero, IntPtr.Zero, SMTO_NORMAL, 1000, out _);
-        // 0x052C 让 Progman 创建 WorkerW,但创建有延迟,需重试几次 EnumWindows 才能找到
-        for (int attempt = 0; attempt < 5; attempt++)
+        lock (_workerWGate)
         {
-            var workerW = FindWorkerWForDefView();
-            if (workerW != IntPtr.Zero)
+            if (_cachedWorkerW != IntPtr.Zero && IsWindow(_cachedWorkerW))
+                return _cachedWorkerW;
+            var progman = GetProgman();
+            if (progman == IntPtr.Zero) return IntPtr.Zero;
+            SendMessageTimeout(progman, WM_SPAWN_WORKERW, IntPtr.Zero, IntPtr.Zero, SMTO_NORMAL, 1000, out _);
+            // 0x052C 让 Progman 创建 WorkerW,但创建有延迟,需重试几次 EnumWindows 才能找到
+            for (int attempt = 0; attempt < 5; attempt++)
             {
-                _cachedWorkerW = workerW;
-                return workerW;
+                var workerW = FindWorkerWForDefView();
+                if (workerW != IntPtr.Zero)
+                {
+                    _cachedWorkerW = workerW;
+                    return workerW;
+                }
+                System.Threading.Thread.Sleep(30);
             }
-            System.Threading.Thread.Sleep(60);
+            return IntPtr.Zero;
         }
-        return IntPtr.Zero;
     }
 
+    private static readonly object _workerWGate = new();
     private static IntPtr _cachedWorkerW = IntPtr.Zero;
 
     /// <summary>explorer 重启后缓存失效，下次 GetWorkerW 会重新 spawn。TaskbarCreated 时调用。</summary>
-    public static void InvalidateWorkerWCache() => _cachedWorkerW = IntPtr.Zero;
+    public static void InvalidateWorkerWCache()
+    {
+        lock (_workerWGate)
+        {
+            _cachedWorkerW = IntPtr.Zero;
+        }
+    }
 
     private static IntPtr FindWorkerWForDefView()
     {

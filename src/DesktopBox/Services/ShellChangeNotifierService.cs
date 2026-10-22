@@ -187,13 +187,13 @@ public class ShellChangeNotifierService : IShellChangeNotifierService, IDisposab
         {
             ids = _notifyIds.ToList();
             _notifyIds.Clear();
+            _globalRegistered = false;
+            _recycleBinRegistered = false;
         }
         foreach (var id in ids)
         {
             try { Shell32.SHChangeNotifyDeregister(id); } catch { }
         }
-        _globalRegistered = false;
-        _recycleBinRegistered = false;
     }
 
     // 注意：终结器里调 SHChangeNotifyDeregister 会和 UI 线程抢 _notifyIds，
