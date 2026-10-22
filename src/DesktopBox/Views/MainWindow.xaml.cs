@@ -23,6 +23,9 @@ public partial class MainWindow : Window
     private readonly SettingsWindow _settings;
     private readonly ILocalizerService _localizer;
     private readonly Dictionary<Guid, BoxWindow> _boxWindows = new();
+    private DesktopCanvasWindow? _desktopCanvasWindow;
+    private readonly Controls.DesktopDoubleClickHandler _doubleClickHandler;
+    private bool _allBoxesHidden;
     private IntPtr _desktopHost;
     private Forms.NotifyIcon? _tray;
     private Icon? _trayIcon;
@@ -33,16 +36,27 @@ public partial class MainWindow : Window
     private IntPtr _mainHwnd = IntPtr.Zero;
     private System.Windows.Interop.HwndSourceHook? _hwndHook;
 
-    public MainWindow(MainViewModel vm, SettingsViewModel settingsVm, SettingsWindow settings)
+    public MainWindow(MainViewModel vm, SettingsViewModel settingsVm, SettingsWindow settings, Controls.DesktopDoubleClickHandler doubleClickHandler)
     {
         InitializeComponent();
         _vm = vm;
         _settingsVm = settingsVm;
         _settings = settings;
+        _doubleClickHandler = doubleClickHandler;
+        _doubleClickHandler.DesktopDoubleClicked += OnDesktopDoubleClicked;
+        _vm.DesktopVisibilityToggled += OnVmDesktopVisibilityToggled;
         _localizer = App.Services.GetRequiredService<ILocalizerService>();
         DataContext = _vm;
         _vm.LoadCommand.Execute(null);
-        _vm.RefreshDesktopIconsState();
+
+        // 方案 1 全托管模式：启动时接管桌面，隐藏 Windows Explorer 原生桌面图标（SysListView32）
+        // 确保桌面上的所有图标均由 DesktopBox 统一管理，彻底杜绝“抽屉里有，桌面上也有”的重复现象！
+        var desktopIcons = App.Services.GetRequiredService<IDesktopIconsService>();
+        if (desktopIcons.AreIconsVisible)
+        {
+            desktopIcons.SetVisible(false);
+        }
+        _vm.DesktopIconsVisible = false;
 
         _vm.ScreenWidth = SystemParametersHelper.LayoutWidth;
         _vm.Boxes.CollectionChanged += OnBoxesChanged;
@@ -189,10 +203,21 @@ public partial class MainWindow : Window
 
     private void ShowBoxes()
     {
+        if (_allBoxesHidden)
+        {
+            _allBoxesHidden = false;
+            foreach (var window in _boxWindows.Values)
+            {
+                window.SetVisible(true);
+            }
+            _desktopCanvasWindow?.SetVisible(true);
+        }
         // 用户显式点"显示盒子"：绕过防抖强制重建 + 落诊断日志，看窗到底建没建。
         RefreshDesktopLayer(force: true);
         LogBoxWindows("ShowBoxes");
     }
+
+    private void OnVmDesktopVisibilityToggled(object? sender, EventArgs e) => OnDesktopDoubleClicked();
 
     private void OnLanguageChanged(object? sender, EventArgs e) => RebuildTrayMenu();
 
@@ -248,6 +273,19 @@ public partial class MainWindow : Window
     }
     private void OnToggleIcons(object sender, RoutedEventArgs e) => _vm.ToggleDesktopIconsCommand.Execute(null);
 
+    private void OnDesktopDoubleClicked()
+    {
+        var settings = _vm.GetSettings();
+        if (!settings.DoubleClickDesktopToggle) return;
+
+        _allBoxesHidden = !_allBoxesHidden;
+        foreach (var window in _boxWindows.Values)
+        {
+            window.SetVisible(!_allBoxesHidden);
+        }
+        _desktopCanvasWindow?.SetVisible(!_allBoxesHidden);
+    }
+
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(MainViewModel.DesktopIconsVisible))
@@ -278,6 +316,8 @@ public partial class MainWindow : Window
         if (host == IntPtr.Zero)
             return;
 
+        EnsureDesktopCanvasWindow(host);
+
         foreach (var window in _boxWindows.Values.ToList())
         {
             if (!window.IsHandleAlive)
@@ -291,6 +331,28 @@ public partial class MainWindow : Window
             {
                 App.LogError(ex, "MainWindow.RepairBoxWindowsOnDesktopLayer");
             }
+        }
+
+        _desktopCanvasWindow?.SendToBottom();
+    }
+
+    private void EnsureDesktopCanvasWindow(IntPtr host)
+    {
+        if (_desktopCanvasWindow is not null && _desktopCanvasWindow.IsHandleAlive)
+        {
+            _desktopCanvasWindow.SendToBottom();
+            return;
+        }
+
+        try
+        {
+            _desktopCanvasWindow?.Dispose();
+            _desktopCanvasWindow = new DesktopCanvasWindow(_vm, host);
+            _desktopCanvasWindow.SendToBottom();
+        }
+        catch (Exception ex)
+        {
+            App.LogError(ex, "MainWindow.EnsureDesktopCanvasWindow");
         }
     }
 
@@ -312,6 +374,17 @@ public partial class MainWindow : Window
         }
         if (prev != _desktopHost)
             Services.LogService.Info("DesktopHost.Resolve", $"host 切换 0x{prev:X} -> 0x{_desktopHost:X} boxes={_vm.Boxes.Count}");
+
+        // 方案 1 全托管模式：确保隐藏原生桌面图标 SysListView32，杜绝抽屉与桌面图标重复！
+        try
+        {
+            var desktopIcons = App.Services.GetRequiredService<IDesktopIconsService>();
+            if (desktopIcons.AreIconsVisible)
+            {
+                desktopIcons.SetVisible(false);
+            }
+        }
+        catch { }
 
         SyncBoxWindows();
     }
@@ -498,6 +571,15 @@ public partial class MainWindow : Window
         _vm.PersistenceFailed -= OnPersistenceFailed;
         _settingsVm.PersistenceFailed -= OnPersistenceFailed;
         _localizer.LanguageChanged -= OnLanguageChanged;
+        _vm.DesktopVisibilityToggled -= OnVmDesktopVisibilityToggled;
+        if (_doubleClickHandler is not null)
+        {
+            _doubleClickHandler.DesktopDoubleClicked -= OnDesktopDoubleClicked;
+            _doubleClickHandler.Dispose();
+        }
+
+        _desktopCanvasWindow?.Dispose();
+        _desktopCanvasWindow = null;
 
         foreach (var window in _boxWindows.Values.ToList())
         {
@@ -527,6 +609,12 @@ public partial class MainWindow : Window
     private void OnQuit(object? sender, RoutedEventArgs? e)
     {
         App.BeginShutdown();
+        try
+        {
+            var desktopIcons = App.Services.GetService<IDesktopIconsService>();
+            desktopIcons?.SetVisible(true);
+        }
+        catch { }
         if (!_vm.TrySave())
         {
             App.CancelShutdown();

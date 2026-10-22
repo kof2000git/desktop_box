@@ -19,6 +19,7 @@
     <s:String x:Key="menu.addSysIcons">添加系统图标盒子</s:String>
     <s:String x:Key="menu.organize">一键整理桌面</s:String>
     <s:String x:Key="menu.toggleIcons">隐藏/显示桌面图标</s:String>
+    <s:String x:Key="canvas.menu.alignGrid">对齐桌面图标到网格</s:String>
     <s:String x:Key="menu.refreshItems">刷新失效图标</s:String>
     <s:String x:Key="menu.settings">设置</s:String>
     <s:String x:Key="menu.openLog">打开日志目录</s:String>
@@ -45,6 +46,17 @@
     <s:String x:Key="box.menu.split">拆分为独立盒子</s:String>
     <s:String x:Key="box.menu.delete">删除盒子</s:String>
 
+    <!-- 排序方式 -->
+    <s:String x:Key="menu.sort">排序方式</s:String>
+    <s:String x:Key="sort.name">按名称</s:String>
+    <s:String x:Key="sort.dateModified">按修改时间</s:String>
+    <s:String x:Key="sort.size">按大小</s:String>
+    <s:String x:Key="sort.type">按类型</s:String>
+
+    <!-- 贴边隐藏与卷帘折叠 -->
+    <s:String x:Key="box.menu.collapse">卷帘折叠</s:String>
+    <s:String x:Key="box.menu.autoHide">贴边自动隐藏</s:String>
+    <s:String x:Key="tip.collapse">折叠/展开盒子</s:String>
     <!-- tooltip -->
     <s:String x:Key="tip.toggleIcons">显示/隐藏桌面图标</s:String>
     <s:String x:Key="tip.newTab">新建标签</s:String>
@@ -53,6 +65,10 @@
     <s:String x:Key="settings.title">DesktopBox 设置</s:String>
     <s:String x:Key="settings.general">通用</s:String>
     <s:String x:Key="settings.autoStart">开机自启动</s:String>
+    <s:String x:Key="settings.multiBoxOrganize">一键整理使用多独立盒子（默认单窗口多标签）</s:String>
+    <s:String x:Key="settings.doubleClickDesktopToggle">双击桌面空白处快速隐藏/显示全部盒子</s:String>
+    <s:String x:Key="settings.autoRouteNewFiles">新文件/下载文件自动收纳进抽屉</s:String>
+    <s:String x:Key="settings.realtimeSyncDesktop">实时双向同步外部文件删改（重命名/删除）</s:String>
     <s:String x:Key="settings.followTheme">跟随系统深浅色</s:String>
     <s:String x:Key="settings.theme">主题:</s:String>
     <s:String x:Key="settings.language">语言:</s:String>
@@ -82,6 +98,7 @@
     <s:String x:Key="verb.explore">资源管理器中浏览</s:String>
     <s:String x:Key="verb.find">查找</s:String>
 
+
     <!-- 对话框消息({0}/{1} 由 string.Format 填充)-->
     <s:String x:Key="dialog.renameBox.title">重命名盒子</s:String>
     <s:String x:Key="dialog.renameBox.prompt">请输入新的盒子名称：</s:String>
@@ -109,6 +126,7 @@
     <s:String x:Key="dialog.organize.empty.first">桌面上没有需要整理的文件,仅创建了「桌面整理」盒子并添加系统图标。</s:String>
     <s:String x:Key="dialog.organize.empty.sysAdded">已补上系统图标,没有新的桌面文件需要整理。</s:String>
     <s:String x:Key="dialog.organize.empty.done">没有新的桌面文件需要整理,已全部归类。</s:String>
+        <s:String x:Key="dialog.organize.multibox.done">已将 {0} 个新文件分别归类整理到独立分类抽屉盒子{1}。&#x0a;桌面图标与抽屉已二选一归档。</s:String>
     <s:String x:Key="dialog.organize.done">已整理 {0} 个新文件到「桌面整理」盒子{1}。&#x0a;(文件未移动,图标稍候加载。)</s:String>
     <s:String x:Key="dialog.organize.sysIconsTag">(并添加系统图标)</s:String>
     <s:String x:Key="dialog.organize.hidIcons">&#x0a;&#x0a;为避免桌面图标与盒子里的重复显示,已自动隐藏桌面图标。&#x0a;如需重新显示桌面图标:点托盘菜单的「隐藏/显示桌面图标」,或盒子标题栏右侧的眼睛图标。</s:String>

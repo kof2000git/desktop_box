@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="{DynamicResource settings.title}"
-        Width="400" Height="360"
+        Width="440" Height="480"
         WindowStartupLocation="CenterScreen"
         ResizeMode="CanMinimize"
         Background="#FF1F1F1F"
@@ -10,6 +10,10 @@
         Loaded="OnLoaded">
     <Grid Margin="20">
         <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
@@ -25,11 +29,27 @@
                   IsChecked="{Binding AutoStart}"
                   Margin="0,0,0,10" Foreground="White"/>
 
-        <CheckBox Grid.Row="2" Content="{DynamicResource settings.followTheme}"
-                  IsChecked="{Binding FollowSystemTheme}"
-                  Margin="0,0,0,16" Foreground="White"/>
+        <CheckBox Grid.Row="2" Content="{DynamicResource settings.multiBoxOrganize}"
+                  IsChecked="{Binding MultiBoxOrganize}"
+                  Margin="0,0,0,10" Foreground="White"/>
 
-        <StackPanel Grid.Row="3" Orientation="Horizontal">
+        <CheckBox Grid.Row="3" Content="{DynamicResource settings.doubleClickDesktopToggle}"
+                  IsChecked="{Binding DoubleClickDesktopToggle}"
+                  Margin="0,0,0,10" Foreground="White"/>
+
+        <CheckBox Grid.Row="4" Content="{DynamicResource settings.autoRouteNewFiles}"
+                  IsChecked="{Binding AutoRouteNewFiles}"
+                  Margin="0,0,0,10" Foreground="White"/>
+
+        <CheckBox Grid.Row="5" Content="{DynamicResource settings.realtimeSyncDesktop}"
+                  IsChecked="{Binding RealtimeSyncDesktop}"
+                  Margin="0,0,0,14" Foreground="White"/>
+
+        <CheckBox Grid.Row="6" Content="{DynamicResource settings.followTheme}"
+                  IsChecked="{Binding FollowSystemTheme}"
+                  Margin="0,0,0,14" Foreground="White"/>
+
+        <StackPanel Grid.Row="7" Orientation="Horizontal">
             <TextBlock Text="{DynamicResource settings.theme}" VerticalAlignment="Center" Foreground="White" Margin="0,0,12,0"/>
             <RadioButton x:Name="DarkRadio" GroupName="Theme" Content="{DynamicResource theme.dark}"
                          IsChecked="{Binding IsDark}" Foreground="White" Margin="0,0,16,0"/>
@@ -37,7 +57,7 @@
         </StackPanel>
 
         <!-- 语言:auto / 简体中文 / English -->
-        <StackPanel Grid.Row="4" Orientation="Horizontal" Margin="0,16,0,0">
+        <StackPanel Grid.Row="8" Orientation="Horizontal" Margin="0,14,0,0">
             <TextBlock Text="{DynamicResource settings.language}" VerticalAlignment="Center" Foreground="White" Margin="0,0,12,0"/>
             <ComboBox x:Name="LangCombo" SelectedIndex="{Binding LangIndex}"
                       MinWidth="170" Padding="6,4"
@@ -48,9 +68,9 @@
             </ComboBox>
         </StackPanel>
 
-        <TextBlock Grid.Row="6" Text="{DynamicResource settings.note}"
+        <TextBlock Grid.Row="10" Text="{DynamicResource settings.note}"
                    Foreground="#FF9AA0A6" FontSize="11" Margin="0,0,0,8"/>
-        <Button Grid.Row="6" HorizontalAlignment="Right" VerticalAlignment="Bottom" Padding="10,4"
+        <Button Grid.Row="10" HorizontalAlignment="Right" VerticalAlignment="Bottom" Padding="10,4"
                 Click="OnOpenLogDir" Content="{DynamicResource settings.openLog}" Margin="0,24,0,0"/>
     </Grid>
 </Window>

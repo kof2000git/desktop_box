@@ -17,6 +17,8 @@ public static class User32
     public const int GWL_EXSTYLE = -20;
     public const int WS_EX_TOOLWINDOW = 0x00000080;
     public const int WS_EX_LAYERED = 0x00080000;
+    public const int WS_EX_TRANSPARENT = 0x00000020;
+    public const int WS_EX_NOACTIVATE = 0x08000000;
     public const uint LWA_ALPHA = 0x00000002;
     public const uint SMTO_NORMAL = 0x0000;
     public const uint SMTO_ABORTIFHUNG = 0x0002;
@@ -70,8 +72,16 @@ public static class User32
     [DllImport("user32.dll")]
     public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
+    public const int SW_HIDE = 0;
+    public const int SW_SHOW = 5;
     public const int SW_RESTORE = 9;
     public const int SW_SHOWNOACTIVATE = 4;
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetShellWindow();
+
+    /// <summary>当前全屏透明桌面画板窗口的 HWND 句柄（用于命中测试识别为桌面层）。</summary>
+    public static IntPtr DesktopCanvasHwnd { get; set; } = IntPtr.Zero;
 
     [DllImport("user32.dll")]
     public static extern IntPtr GetForegroundWindow();
@@ -106,13 +116,16 @@ public static class User32
     public static extern IntPtr GetParent(IntPtr hWnd);
 
     public static readonly IntPtr HWND_TOP = IntPtr.Zero;
+    public static readonly IntPtr HWND_BOTTOM = new IntPtr(1);
     public static readonly IntPtr HWND_NOTOPMOST = new IntPtr(-2);
+    public static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
     public const uint SWP_NOMOVE = 0x0002;
     public const uint SWP_NOSIZE = 0x0001;
     public const uint SWP_NOZORDER = 0x0004;
     public const uint SWP_NOACTIVATE = 0x0010;
     public const uint SWP_FRAMECHANGED = 0x0020;
     public const uint SWP_SHOWWINDOW = 0x0040;
+    public const uint SWP_HIDEWINDOW = 0x0080;
     /// <summary>异步排队，不等 explorer 重排完成。跨进程 SetWindowPos 必备，否则 explorer 忙则 UI 卡死。</summary>
     public const uint SWP_ASYNCWINDOWPOS = 0x4000;
     /// <summary>跨进程 SetWindowPos 标准标志：不抢焦点 + 异步。</summary>
@@ -126,6 +139,9 @@ public static class User32
 
     [DllImport("user32.dll")]
     public static extern bool DestroyIcon(IntPtr hIcon);
+
+    [DllImport("user32.dll")]
+    public static extern bool GetCursorPos(out POINT lpPoint);
 
     [StructLayout(LayoutKind.Sequential)]
     public struct POINT
@@ -153,6 +169,8 @@ public static class User32
 
     public static IntPtr GetProgman()
     {
+        var shell = GetShellWindow();
+        if (shell != IntPtr.Zero && IsWindow(shell)) return shell;
         var h = FindWindow("Progman", null);
         if (h != IntPtr.Zero) return h;
         // 兜底:部分 Win11 环境 FindWindow("Progman") 返回0但窗口实际存在(实测 10.0.26200),
@@ -247,6 +265,9 @@ public static class User32
         return found;
     }
 
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetDesktopWindow();
+
     /// <summary>定位桌面图标 ListView。实际图标可见性以它为准,注册表可能滞后或被外部工具改坏。</summary>
     public static IntPtr FindDesktopListView()
     {
@@ -256,6 +277,43 @@ public static class User32
 
         var view = FindWindowEx(def, IntPtr.Zero, "SysListView32", "FolderView");
         return view != IntPtr.Zero ? view : FindWindowEx(def, IntPtr.Zero, "SysListView32", null);
+    }
+
+    /// <summary>判断给定的窗口句柄是否属于 Windows 桌面层（Progman / WorkerW / SHELLDLL_DefView / SysListView32）。</summary>
+    public static bool IsDesktopWindow(IntPtr hWnd)
+    {
+        if (hWnd == IntPtr.Zero) return false;
+        if (hWnd == GetDesktopWindow()) return true;
+        if (DesktopCanvasHwnd != IntPtr.Zero && (hWnd == DesktopCanvasHwnd || GetParent(hWnd) == DesktopCanvasHwnd || GetAncestor(hWnd, GA_ROOT) == DesktopCanvasHwnd))
+            return true;
+
+        var defView = FindShellDefView();
+        if (defView != IntPtr.Zero && (hWnd == defView || GetParent(hWnd) == defView))
+            return true;
+
+        var progman = GetProgman();
+        var worker = GetWorkerW();
+        var root = GetAncestor(hWnd, GA_ROOT);
+        if ((progman != IntPtr.Zero && (root == progman || hWnd == progman))
+            || (worker != IntPtr.Zero && (root == worker || hWnd == worker)))
+            return true;
+
+        var sb = new System.Text.StringBuilder(256);
+        GetClassName(hWnd, sb, 256);
+        var cls = sb.ToString();
+        if (cls is "Progman" or "WorkerW" or "SHELLDLL_DefView" or "SysListView32")
+            return true;
+
+        if (root != IntPtr.Zero && root != hWnd)
+        {
+            var sbRoot = new System.Text.StringBuilder(256);
+            GetClassName(root, sbRoot, 256);
+            var rootCls = sbRoot.ToString();
+            if (rootCls is "Progman" or "WorkerW")
+                return true;
+        }
+
+        return false;
     }
 
 }

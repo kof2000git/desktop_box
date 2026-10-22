@@ -15,6 +15,7 @@
     <s:String x:Key="menu.addSysIcons">Add System Icons Box</s:String>
     <s:String x:Key="menu.organize">Tidy Desktop</s:String>
     <s:String x:Key="menu.toggleIcons">Hide/Show Desktop Icons</s:String>
+    <s:String x:Key="canvas.menu.alignGrid">Align desktop icons to grid</s:String>
     <s:String x:Key="menu.refreshItems">Refresh Missing Icons</s:String>
     <s:String x:Key="menu.settings">Settings</s:String>
     <s:String x:Key="menu.openLog">Open Log Folder</s:String>
@@ -40,12 +41,27 @@
     <s:String x:Key="box.menu.split">Split into Boxes</s:String>
     <s:String x:Key="box.menu.delete">Delete Box</s:String>
 
+    <!-- Sort -->
+    <s:String x:Key="menu.sort">Sort by</s:String>
+    <s:String x:Key="sort.name">Name</s:String>
+    <s:String x:Key="sort.dateModified">Date modified</s:String>
+    <s:String x:Key="sort.size">Size</s:String>
+    <s:String x:Key="sort.type">Item type</s:String>
+
+    <!-- Edge hide and roll-up -->
+    <s:String x:Key="box.menu.collapse">Roll up / Mini bar</s:String>
+    <s:String x:Key="box.menu.autoHide">Auto-hide at screen edge</s:String>
+    <s:String x:Key="tip.collapse">Fold/Unfold box</s:String>
     <s:String x:Key="tip.toggleIcons">Show/Hide Desktop Icons</s:String>
     <s:String x:Key="tip.newTab">New Tab</s:String>
 
     <s:String x:Key="settings.title">DesktopBox Settings</s:String>
     <s:String x:Key="settings.general">General</s:String>
     <s:String x:Key="settings.autoStart">Start with Windows</s:String>
+    <s:String x:Key="settings.multiBoxOrganize">Organize desktop into separate category boxes (360 style)</s:String>
+    <s:String x:Key="settings.doubleClickDesktopToggle">Double-click empty desktop to hide/show all boxes</s:String>
+    <s:String x:Key="settings.autoRouteNewFiles">Auto-categorize new/downloaded files into drawer</s:String>
+    <s:String x:Key="settings.realtimeSyncDesktop">Real-time sync of external file changes (rename/delete)</s:String>
     <s:String x:Key="settings.followTheme">Follow System Theme</s:String>
     <s:String x:Key="settings.theme">Theme:</s:String>
     <s:String x:Key="settings.language">Language:</s:String>
@@ -81,6 +97,7 @@
     <s:String x:Key="dialog.deleteBox.empty">Delete empty box "{0}"?</s:String>
     <s:String x:Key="dialog.deleteTab.nonEmpty">Tab "{0}" still has {1} item(s) and can't be deleted.&#x0a;Clear it first (move items to other tabs or remove them one by one).</s:String>
     <s:String x:Key="dialog.deleteTab.last">This is the last tab and can't be deleted.&#x0a;(To remove the whole box, use "Delete Box".)</s:String>
+    <s:String x:Key="drag.itemsCount">{0} items in total</s:String>
     <s:String x:Key="dialog.merge.none">No other boxes to merge.</s:String>
     <s:String x:Key="dialog.merge.title">Merge Box</s:String>
     <s:String x:Key="dialog.merge.prompt">Select a box to merge in (added as a new tab):</s:String>
@@ -98,6 +115,7 @@
     <s:String x:Key="dialog.organize.empty.first">No files needed tidying. Created the "Desktop Tidy" box and added system icons.</s:String>
     <s:String x:Key="dialog.organize.empty.sysAdded">Added system icons; no new desktop files to tidy.</s:String>
     <s:String x:Key="dialog.organize.empty.done">No new desktop files to tidy; everything is already sorted.</s:String>
+        <s:String x:Key="dialog.organize.multibox.done">Organized {0} new files into category drawer boxes{1}.&#x0a;Desktop icons and drawers are mutually exclusive.</s:String>
     <s:String x:Key="dialog.organize.done">Tidied {0} new file(s) into the "Desktop Tidy" box{1}.&#x0a;(Files were not moved; icons load shortly.)</s:String>
     <s:String x:Key="dialog.organize.sysIconsTag"> (and added system icons)</s:String>
     <s:String x:Key="dialog.organize.hidIcons">&#x0a;&#x0a;To avoid duplicate icons, desktop icons were hidden automatically.&#x0a;To show them again: tray menu "Hide/Show Desktop Icons", or the eye icon on the box title bar.</s:String>

@@ -43,4 +43,10 @@ public class DesktopDropOverlayTests
 
         rects.Should().BeEmpty();
     }
+
+    [Fact]
+    public void IsDesktopWindow_NullHandle_ReturnsFalse()
+    {
+        Native.User32.IsDesktopWindow(IntPtr.Zero).Should().BeFalse();
+    }
 }

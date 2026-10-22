@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using CommunityToolkit.Mvvm.ComponentModel;
 using DesktopBox.Services;
 
@@ -22,6 +22,10 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private bool _followSystemTheme;
     [ObservableProperty] private bool _isDark;
     [ObservableProperty] private string _language = "auto";
+    [ObservableProperty] private bool _multiBoxOrganize;
+    [ObservableProperty] private bool _doubleClickDesktopToggle = true;
+    [ObservableProperty] private bool _autoRouteNewFiles = true;
+    [ObservableProperty] private bool _realtimeSyncDesktop = true;
 
     /// <summary>语言下拉选中索引:0=auto(跟随系统), 1=简体中文, 2=English。</summary>
     public int LangIndex
@@ -44,10 +48,75 @@ public partial class SettingsViewModel : ObservableObject
         _isDark = _followSystemTheme ? _theme.IsSystemDark()
             : cfg.Settings.Theme.Equals("Dark", StringComparison.OrdinalIgnoreCase);
         _language = string.IsNullOrEmpty(cfg.Settings.Language) ? "auto" : cfg.Settings.Language;
+        _multiBoxOrganize = cfg.Settings.MultiBoxOrganize;
+        _doubleClickDesktopToggle = cfg.Settings.DoubleClickDesktopToggle;
+        _autoRouteNewFiles = cfg.Settings.AutoRouteNewFiles;
+        _realtimeSyncDesktop = cfg.Settings.RealtimeSyncDesktop;
+
         _persistedFollowSystemTheme = _followSystemTheme;
         _persistedIsDark = _isDark;
         _persistedLanguage = _language;
         _persistedAutoStart = _autoStart;
+    }
+
+    partial void OnMultiBoxOrganizeChanged(bool value)
+    {
+        if (_isRollingBack) return;
+        try
+        {
+            var cfg = _store.Load();
+            cfg.Settings.MultiBoxOrganize = value;
+            _store.Save(cfg);
+        }
+        catch (Exception ex)
+        {
+            ReportPersistenceFailure(ex);
+        }
+    }
+
+    partial void OnDoubleClickDesktopToggleChanged(bool value)
+    {
+        if (_isRollingBack) return;
+        try
+        {
+            var cfg = _store.Load();
+            cfg.Settings.DoubleClickDesktopToggle = value;
+            _store.Save(cfg);
+        }
+        catch (Exception ex)
+        {
+            ReportPersistenceFailure(ex);
+        }
+    }
+
+    partial void OnAutoRouteNewFilesChanged(bool value)
+    {
+        if (_isRollingBack) return;
+        try
+        {
+            var cfg = _store.Load();
+            cfg.Settings.AutoRouteNewFiles = value;
+            _store.Save(cfg);
+        }
+        catch (Exception ex)
+        {
+            ReportPersistenceFailure(ex);
+        }
+    }
+
+    partial void OnRealtimeSyncDesktopChanged(bool value)
+    {
+        if (_isRollingBack) return;
+        try
+        {
+            var cfg = _store.Load();
+            cfg.Settings.RealtimeSyncDesktop = value;
+            _store.Save(cfg);
+        }
+        catch (Exception ex)
+        {
+            ReportPersistenceFailure(ex);
+        }
     }
 
     partial void OnAutoStartChanged(bool value)

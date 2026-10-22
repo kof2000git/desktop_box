@@ -42,6 +42,7 @@ public partial class BoxControl : UserControl
         Loaded += (_, _) =>
         {
             try { WpfUiAnimationGuard.UnfreezeSubtree(this); } catch { }
+            UpdateEdgeDockState();
         };
         DataContextChanged += (_, _) =>
         {
@@ -50,15 +51,193 @@ public partial class BoxControl : UserControl
 
             _subscribedVm = Vm;
             if (_subscribedVm is not null)
+            {
                 _subscribedVm.ViewModeChanged += OnViewModeChanged;
+                UpdateEdgeDockState();
+            }
         };
     }
 
     private BoxViewModel? Vm => DataContext as BoxViewModel;
 
-    private void OnBoxMouseEnter(object sender, MouseEventArgs e) => KeyboardNavigator.Activate(this);
+    private System.Windows.Threading.DispatcherTimer? _slideTimer;
+    private System.Windows.Threading.DispatcherTimer? _autoHideDelayTimer;
 
-    private void OnBoxMouseLeave(object sender, MouseEventArgs e) => KeyboardNavigator.Deactivate(this);
+    private void OnBoxMouseEnter(object sender, MouseEventArgs e)
+    {
+        KeyboardNavigator.Activate(this);
+        CancelSlideDelayTimer();
+        if (Vm is { AutoHideAtEdge: true, IsDockedHidden: true })
+        {
+            SlideOpen();
+        }
+    }
+
+    private void OnBoxMouseLeave(object sender, MouseEventArgs e)
+    {
+        KeyboardNavigator.Deactivate(this);
+        if (_isDragging || ItemDragDrop.IsDragging || Vm is not { AutoHideAtEdge: true } || Vm.EdgeDock == BoxEdgeDock.None)
+            return;
+
+        if (ContextMenu is { IsOpen: true })
+            return;
+
+        StartSlideDelayTimer();
+    }
+
+    private void StartSlideDelayTimer()
+    {
+        CancelSlideDelayTimer();
+        _autoHideDelayTimer = new System.Windows.Threading.DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(350)
+        };
+        _autoHideDelayTimer.Tick += (_, _) =>
+        {
+            CancelSlideDelayTimer();
+            if (!IsMouseOver && Vm is { AutoHideAtEdge: true, IsDockedHidden: false } &&
+                Vm.EdgeDock != BoxEdgeDock.None && (ContextMenu is null || !ContextMenu.IsOpen))
+            {
+                SlideClose();
+            }
+        };
+        _autoHideDelayTimer.Start();
+    }
+
+    private void CancelSlideDelayTimer()
+    {
+        _autoHideDelayTimer?.Stop();
+        _autoHideDelayTimer = null;
+    }
+
+    private void SlideClose()
+    {
+        if (Vm is null || Vm.EdgeDock == BoxEdgeDock.None || Vm.IsDockedHidden) return;
+        const double Sliver = 6.0;
+
+        double targetX = Vm.X;
+        double targetY = Vm.Y;
+
+        switch (Vm.EdgeDock)
+        {
+            case BoxEdgeDock.Right:
+                targetX = Vm.DockedScreenEdge - Sliver;
+                break;
+            case BoxEdgeDock.Left:
+                targetX = Vm.DockedScreenEdge - Vm.Width + Sliver;
+                break;
+            case BoxEdgeDock.Top:
+                targetY = Vm.DockedScreenEdge - Vm.Height + Sliver;
+                break;
+            default:
+                return;
+        }
+
+        Vm.IsDockedHidden = true;
+        AnimatePosition(Vm.X, targetX, Vm.Y, targetY);
+    }
+
+    private void SlideOpen()
+    {
+        if (Vm is null || Vm.EdgeDock == BoxEdgeDock.None || !Vm.IsDockedHidden) return;
+
+        double targetX = Vm.X;
+        double targetY = Vm.Y;
+
+        switch (Vm.EdgeDock)
+        {
+            case BoxEdgeDock.Right:
+                targetX = Vm.DockedScreenEdge - Vm.Width;
+                break;
+            case BoxEdgeDock.Left:
+                targetX = Vm.DockedScreenEdge;
+                break;
+            case BoxEdgeDock.Top:
+                targetY = Vm.DockedScreenEdge;
+                break;
+            default:
+                return;
+        }
+
+        Vm.IsDockedHidden = false;
+        AnimatePosition(Vm.X, targetX, Vm.Y, targetY);
+    }
+
+    private void AnimatePosition(double startX, double targetX, double startY, double targetY)
+    {
+        _slideTimer?.Stop();
+        var startTime = DateTime.UtcNow;
+        var duration = TimeSpan.FromMilliseconds(180);
+
+        _slideTimer = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Render)
+        {
+            Interval = TimeSpan.FromMilliseconds(16)
+        };
+
+        _slideTimer.Tick += (_, _) =>
+        {
+            var elapsed = DateTime.UtcNow - startTime;
+            double progress = Math.Clamp(elapsed.TotalMilliseconds / duration.TotalMilliseconds, 0.0, 1.0);
+            double ease = 1.0 - Math.Pow(1.0 - progress, 3);
+
+            if (Vm is not null)
+            {
+                if (Math.Abs(targetX - startX) > 0.01)
+                    Vm.X = startX + (targetX - startX) * ease;
+                if (Math.Abs(targetY - startY) > 0.01)
+                    Vm.Y = startY + (targetY - startY) * ease;
+            }
+
+            if (progress >= 1.0)
+            {
+                _slideTimer.Stop();
+                _slideTimer = null;
+                if (Vm is not null)
+                {
+                    Vm.X = targetX;
+                    Vm.Y = targetY;
+                }
+            }
+        };
+
+        _slideTimer.Start();
+    }
+
+    private void UpdateEdgeDockState()
+    {
+        if (Vm is null) return;
+        if (Vm.IsDockedHidden) return;
+        var screens = SystemParametersHelper.AllScreens;
+        var boxRect = new Rect(Vm.X, Vm.Y, Vm.Width, Vm.Height);
+        var screen = screens.FirstOrDefault(s => s.IntersectsWith(boxRect));
+        if (screen.IsEmpty) screen = screens.FirstOrDefault();
+        if (screen.IsEmpty) return;
+
+        const double EdgeThreshold = 18;
+        if (Math.Abs((Vm.X + Vm.Width) - screen.Right) <= EdgeThreshold)
+        {
+            Vm.EdgeDock = BoxEdgeDock.Right;
+            Vm.DockedScreenEdge = screen.Right;
+            Vm.X = screen.Right - Vm.Width;
+        }
+        else if (Math.Abs(Vm.X - screen.Left) <= EdgeThreshold)
+        {
+            Vm.EdgeDock = BoxEdgeDock.Left;
+            Vm.DockedScreenEdge = screen.Left;
+            Vm.X = screen.Left;
+        }
+        else if (Math.Abs(Vm.Y - screen.Top) <= EdgeThreshold)
+        {
+            Vm.EdgeDock = BoxEdgeDock.Top;
+            Vm.DockedScreenEdge = screen.Top;
+            Vm.Y = screen.Top;
+        }
+        else
+        {
+            Vm.EdgeDock = BoxEdgeDock.None;
+            Vm.IsDockedHidden = false;
+        }
+    }
 
     public bool NavigateByFirstLetter(char key)
     {
@@ -105,7 +284,17 @@ public partial class BoxControl : UserControl
     // ---- 拖动盒子 ----
     private void OnHeaderDown(object sender, MouseButtonEventArgs e)
     {
-        if (e.ClickCount >= 2 || Vm is null) return;
+        if (e.ClickCount >= 2)
+        {
+            if (Vm is not null)
+            {
+                Vm.ToggleCollapse();
+                MainVm.ScheduleSave();
+            }
+            e.Handled = true;
+            return;
+        }
+        if (Vm is null) return;
         _isDragging = true;
         _dragOrigin = PointToScreen(e.GetPosition(this));
         _boxOrigin = new Point(Vm.X, Vm.Y);   // 记录起点:拖动期间意图位置=起点+累积位移
@@ -151,14 +340,22 @@ public partial class BoxControl : UserControl
         if (!_isDragging) return;
         _isDragging = false;
         Mouse.Capture(null);
+        UpdateEdgeDockState();
         MainVm.ScheduleSave();
     }
 
     private void OnLostMouseCapture(object sender, MouseEventArgs e)
     {
-        if (!_isDragging) return;
-        _isDragging = false;
-        MainVm.ScheduleSave();
+        if (_isDragging)
+        {
+            _isDragging = false;
+            UpdateEdgeDockState();
+            MainVm.ScheduleSave();
+        }
+        if (_isRubberBandSelecting)
+        {
+            EndRubberBandSelection();
+        }
     }
 
     // ---- 缩放 ----
@@ -265,6 +462,7 @@ public partial class BoxControl : UserControl
         _isResizing = false;
         Services.LogService.Info("BoxResize.Done",
             $"dir={_resizeDir} final={Vm.Width:0}x{Vm.Height:0} at ({Vm.X:0},{Vm.Y:0})");
+        UpdateEdgeDockState();
         MainVm.ScheduleSave();
     }
 
@@ -280,9 +478,25 @@ public partial class BoxControl : UserControl
     // ---- 拖放导入(归当前标签 / Items)----
     private void OnDragOver(object sender, DragEventArgs e)
     {
+        if (Vm is { AutoHideAtEdge: true, IsDockedHidden: true })
+        {
+            SlideOpen();
+        }
         if (e.Data.GetDataPresent(ItemDragDrop.DragSourceItemFormat))
         {
-            e.Effects = DragDropEffects.None;
+            var sourceBoxId = e.Data.GetDataPresent(ItemDragDrop.DragSourceBoxIdFormat)
+                ? e.Data.GetData(ItemDragDrop.DragSourceBoxIdFormat) as Guid?
+                : null;
+
+            // 跨盒子或多标签盒子之间允许移动
+            if (Vm is not null && (sourceBoxId == null || sourceBoxId != Vm.Id || Vm.IsTabbed))
+            {
+                e.Effects = DragDropEffects.Move;
+            }
+            else
+            {
+                e.Effects = DragDropEffects.None;
+            }
             e.Handled = true;
             return;
         }
@@ -298,7 +512,23 @@ public partial class BoxControl : UserControl
         if (Vm is null || MainVm is null) return;
         if (e.Data.GetDataPresent(ItemDragDrop.DragSourceItemFormat))
         {
-            e.Effects = DragDropEffects.None;
+            try
+            {
+                if (e.Data.GetDataPresent(ItemDragDrop.DragSourceItemListFormat)
+                    && e.Data.GetData(ItemDragDrop.DragSourceItemListFormat) is Guid[] itemIds && itemIds.Length > 0)
+                {
+                    MainVm.MoveItemsToBox(itemIds, Vm, Vm.SelectedTab);
+                }
+                else if (e.Data.GetData(ItemDragDrop.DragSourceItemFormat) is Guid singleId)
+                {
+                    MainVm.MoveItemToBox(singleId, Vm, Vm.SelectedTab);
+                }
+            }
+            catch (Exception ex)
+            {
+                App.LogError(ex, "BoxControl.OnDrop.InternalMove");
+            }
+            e.Effects = DragDropEffects.Move;
             e.Handled = true;
             return;
         }
@@ -346,16 +576,93 @@ public partial class BoxControl : UserControl
 
     private void OnContextMenuOpening(object sender, ContextMenuEventArgs e) { /* 预留 */ }
 
-    /// <summary>点击条目列表的空白区域(非磁贴)→ 清除所有选中(资源管理器行为)。
+    private bool _isRubberBandSelecting;
+    private Point _selectionStartPoint;
+
+    /// <summary>点击条目列表的空白区域(非磁贴)→ 清除选中并支持框选。
     /// Preview 隧道事件:点磁贴时也会触发,需排除命中 ItemTile 的情况,否则 Ctrl 多选会被先清空。</summary>
     private void OnItemsAreaMouseDown(object sender, MouseButtonEventArgs e)
     {
         // 命中测试:若点中的是 ItemTile(或其子元素),不处理,交给磁贴自己的选中逻辑
         if (e.OriginalSource is DependencyObject d && FindAncestor<ItemTile>(d) is not null) return;
-        MainVm.ClearSelection();
+
+        if (e.LeftButton == MouseButtonState.Pressed && SelectionCanvas is not null)
+        {
+            _isRubberBandSelecting = true;
+            _selectionStartPoint = e.GetPosition(SelectionCanvas);
+
+            if (!Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
+                MainVm?.ClearSelection();
+
+            ItemsScroll.CaptureMouse();
+            e.Handled = true;
+        }
     }
 
-    private static T? FindAncestor<T>(DependencyObject d) where T : DependencyObject
+    private void OnItemsAreaMouseMove(object sender, MouseEventArgs e)
+    {
+        if (!_isRubberBandSelecting || SelectionCanvas is null || SelectionBox is null) return;
+        if (e.LeftButton != MouseButtonState.Pressed)
+        {
+            EndRubberBandSelection();
+            return;
+        }
+
+        var cur = e.GetPosition(SelectionCanvas);
+        double x = Math.Min(_selectionStartPoint.X, cur.X);
+        double y = Math.Min(_selectionStartPoint.Y, cur.Y);
+        double w = Math.Abs(_selectionStartPoint.X - cur.X);
+        double h = Math.Abs(_selectionStartPoint.Y - cur.Y);
+
+        Canvas.SetLeft(SelectionBox, x);
+        Canvas.SetTop(SelectionBox, y);
+        SelectionBox.Width = w;
+        SelectionBox.Height = h;
+        SelectionBox.Visibility = Visibility.Visible;
+
+        var selectionRect = new Rect(x, y, w, h);
+        var isCtrl = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
+
+        foreach (var tile in FindVisualChildren<ItemTile>(ItemsViewport))
+        {
+            if (tile.DataContext is not BoxItem item) continue;
+            try
+            {
+                var tilePt = tile.TranslatePoint(new Point(0, 0), SelectionCanvas);
+                var tileRect = new Rect(tilePt.X, tilePt.Y, tile.ActualWidth, tile.ActualHeight);
+
+                if (selectionRect.IntersectsWith(tileRect))
+                {
+                    item.IsSelected = true;
+                }
+                else if (!isCtrl)
+                {
+                    item.IsSelected = false;
+                }
+            }
+            catch { }
+        }
+    }
+
+    private void OnItemsAreaMouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (_isRubberBandSelecting)
+        {
+            EndRubberBandSelection();
+            e.Handled = true;
+        }
+    }
+
+    private void EndRubberBandSelection()
+    {
+        if (!_isRubberBandSelecting) return;
+        _isRubberBandSelecting = false;
+        if (SelectionBox is not null)
+            SelectionBox.Visibility = Visibility.Collapsed;
+        ItemsScroll?.ReleaseMouseCapture();
+    }
+
+    private static T? FindAncestor<T>(DependencyObject? d) where T : DependencyObject
     {
         while (d is not null)
         {
@@ -377,12 +684,61 @@ public partial class BoxControl : UserControl
         }
     }
 
+    private void OnToggleCollapse(object sender, RoutedEventArgs e)
+    {
+        if (Vm is null) return;
+        Vm.ToggleCollapse();
+        MainVm.ScheduleSave();
+    }
+
+    private void OnToggleAutoHide(object sender, RoutedEventArgs e)
+    {
+        if (Vm is null) return;
+        Vm.AutoHideAtEdge = !Vm.AutoHideAtEdge;
+        if (!Vm.AutoHideAtEdge && Vm.IsDockedHidden)
+        {
+            SlideOpen();
+        }
+        MainVm.ScheduleSave();
+    }
+
+    private void OnSortByName(object sender, RoutedEventArgs e)
+    {
+        if (Vm is null) return;
+        Vm.SortItems(SortDimension.Name);
+        MainVm.ScheduleSave();
+    }
+
+    private void OnSortByDateModified(object sender, RoutedEventArgs e)
+    {
+        if (Vm is null) return;
+        Vm.SortItems(SortDimension.DateModified);
+        MainVm.ScheduleSave();
+    }
+
+    private void OnSortBySize(object sender, RoutedEventArgs e)
+    {
+        if (Vm is null) return;
+        Vm.SortItems(SortDimension.Size);
+        MainVm.ScheduleSave();
+    }
+
+    private void OnSortByType(object sender, RoutedEventArgs e)
+    {
+        if (Vm is null) return;
+        Vm.SortItems(SortDimension.Type);
+        MainVm.ScheduleSave();
+    }
+
     private void OnRename(object sender, RoutedEventArgs e)
     {
         if (Vm is null) return;
         var newName = InputDialog.Prompt(Localizer["dialog.renameBox.title"], Localizer["dialog.renameBox.prompt"], Vm.Name);
-        if (!string.IsNullOrWhiteSpace(newName)) Vm.Name = newName.Trim();
-        MainVm.ScheduleSave();
+        if (!string.IsNullOrWhiteSpace(newName))
+        {
+            Vm.Name = newName.Trim();
+            MainVm.ScheduleSave();
+        }
     }
 
     private void OnClear(object sender, RoutedEventArgs e)
@@ -520,20 +876,78 @@ public partial class BoxControl : UserControl
 
     private void OnTabListDragOver(object sender, DragEventArgs e)
     {
-        e.Effects = e.Data.GetDataPresent(typeof(BoxTab)) ? DragDropEffects.Move : DragDropEffects.None;
+        if (e.Data.GetDataPresent(typeof(BoxTab)))
+        {
+            e.Effects = DragDropEffects.Move;
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Data.GetDataPresent(ItemDragDrop.DragSourceItemFormat) || e.Data.GetDataPresent(DataFormats.FileDrop))
+        {
+            var targetTab = Ancestor<ListBoxItem>(e.OriginalSource as DependencyObject)?.DataContext as BoxTab;
+            if (targetTab is not null && Vm is not null && !ReferenceEquals(Vm.SelectedTab, targetTab))
+            {
+                Vm.SelectedTab = targetTab;
+            }
+            e.Effects = e.Data.GetDataPresent(ItemDragDrop.DragSourceItemFormat) ? DragDropEffects.Move : DragDropEffects.Copy;
+            e.Handled = true;
+            return;
+        }
+
+        e.Effects = DragDropEffects.None;
         e.Handled = true;
     }
 
     private void OnTabListDrop(object sender, DragEventArgs e)
     {
-        if (Vm is null || !e.Data.GetDataPresent(typeof(BoxTab))) return;
-        var dragged = e.Data.GetData(typeof(BoxTab)) as BoxTab;
-        var target = Ancestor<ListBoxItem>(e.OriginalSource as DependencyObject)?.DataContext as BoxTab;
-        if (dragged is null || target is null || ReferenceEquals(dragged, target)) return;
-        int oldIdx = Vm.Tabs.IndexOf(dragged);
-        int newIdx = Vm.Tabs.IndexOf(target);
-        if (oldIdx >= 0 && newIdx >= 0) Vm.Tabs.Move(oldIdx, newIdx);
-        MainVm.ScheduleSave();
+        if (Vm is null || MainVm is null) return;
+        if (e.Data.GetDataPresent(typeof(BoxTab)))
+        {
+            var dragged = e.Data.GetData(typeof(BoxTab)) as BoxTab;
+            var target = Ancestor<ListBoxItem>(e.OriginalSource as DependencyObject)?.DataContext as BoxTab;
+            if (dragged is null || target is null || ReferenceEquals(dragged, target)) return;
+            int oldIdx = Vm.Tabs.IndexOf(dragged);
+            int newIdx = Vm.Tabs.IndexOf(target);
+            if (oldIdx >= 0 && newIdx >= 0) Vm.Tabs.Move(oldIdx, newIdx);
+            MainVm.ScheduleSave();
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Data.GetDataPresent(ItemDragDrop.DragSourceItemFormat))
+        {
+            var targetTab = Ancestor<ListBoxItem>(e.OriginalSource as DependencyObject)?.DataContext as BoxTab ?? Vm.SelectedTab;
+            if (e.Data.GetDataPresent(ItemDragDrop.DragSourceItemListFormat)
+                && e.Data.GetData(ItemDragDrop.DragSourceItemListFormat) is Guid[] itemIds && itemIds.Length > 0)
+            {
+                MainVm.MoveItemsToBox(itemIds, Vm, targetTab);
+            }
+            else if (e.Data.GetData(ItemDragDrop.DragSourceItemFormat) is Guid singleId)
+            {
+                MainVm.MoveItemToBox(singleId, Vm, targetTab);
+            }
+            e.Effects = DragDropEffects.Move;
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Data.GetDataPresent(DataFormats.FileDrop))
+        {
+            var targetTab = Ancestor<ListBoxItem>(e.OriginalSource as DependencyObject)?.DataContext as BoxTab ?? Vm.SelectedTab;
+            if (targetTab is not null) Vm.SelectedTab = targetTab;
+            if (e.Data.GetData(DataFormats.FileDrop) is string[] paths)
+            {
+                foreach (var p in paths)
+                {
+                    if (string.IsNullOrWhiteSpace(p)) continue;
+                    MainVm.AddItemToBox(Vm, p);
+                }
+            }
+            e.Effects = DragDropEffects.Copy;
+            e.Handled = true;
+            return;
+        }
     }
 
     private void OnTabListPreviewMouseWheel(object sender, MouseWheelEventArgs e)
@@ -557,10 +971,6 @@ public partial class BoxControl : UserControl
     }
 
     /// <summary>沿可视树向上找指定类型的祖先。</summary>
-    private static T? Ancestor<T>(DependencyObject? d) where T : DependencyObject
-    {
-        while (d is not null && d is not T)
-            d = System.Windows.Media.VisualTreeHelper.GetParent(d);
-        return d as T;
-    }
+    private static T? Ancestor<T>(DependencyObject? d) where T : DependencyObject =>
+        FindAncestor<T>(d);
 }

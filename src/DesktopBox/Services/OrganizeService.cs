@@ -56,6 +56,11 @@ public class OrganizeService : IOrganizeService
         return id is { } g && g != Guid.Empty ? g : null;
     }
 
+    public List<Guid> GetOrganizeBoxIds()
+    {
+        return LoadManifest()?.BoxIds?.Where(g => g != Guid.Empty).ToList() ?? new List<Guid>();
+    }
+
     // ---- helpers ----
     private void SaveManifest(OrganizeManifest m)
     {

@@ -1,6 +1,8 @@
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
+using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using CommunityToolkit.Mvvm.ComponentModel;
 using DesktopBox.Models;
 using DesktopBox.Services;
@@ -20,6 +22,19 @@ public partial class BoxViewModel : ObservableObject
     [ObservableProperty] private double _width;
     [ObservableProperty] private double _height;
     [ObservableProperty] private string? _accentColor;
+
+    /// <summary>卷帘折叠状态：true 时仅显示标题栏（类似 360 Mini Bar）。</summary>
+    [ObservableProperty] private bool _isCollapsed;
+    /// <summary>折叠前记录的原始高度，展开时恢复。</summary>
+    [ObservableProperty] private double _restoreHeight = 200;
+    /// <summary>贴边时是否允许自动隐藏为边缘细条。</summary>
+    [ObservableProperty] private bool _autoHideAtEdge = true;
+    /// <summary>当前停靠的屏幕边缘（None/Left/Right/Top）。</summary>
+    [ObservableProperty] private BoxEdgeDock _edgeDock = BoxEdgeDock.None;
+    /// <summary>是否已贴边隐藏进屏幕外（仅留几像素把手）。</summary>
+    [ObservableProperty] private bool _isDockedHidden;
+    /// <summary>停靠所在显示器的边缘坐标（屏幕物理坐标）。</summary>
+    public double DockedScreenEdge { get; set; }
 
     public ObservableCollection<BoxItem> Items { get; } = new();
     public ObservableCollection<BoxTab> Tabs { get; } = new();
@@ -108,6 +123,14 @@ public partial class BoxViewModel : ObservableObject
         _width = model.Width; _height = model.Height;
         _accentColor = model.AccentColor;
         _viewMode = model.ViewMode;
+        _isCollapsed = model.IsCollapsed;
+        _restoreHeight = model.RestoreHeight > 50 ? model.RestoreHeight : (model.Height > 50 ? model.Height : 200);
+        _autoHideAtEdge = model.AutoHideAtEdge;
+        if (_isCollapsed)
+        {
+            _height = 36;
+        }
+
         foreach (var i in model.Items) Items.Add(i);
         foreach (var t in model.Tabs) Tabs.Add(t);
         if (Tabs.Count > 0) _selectedTab = Tabs[0];
@@ -145,18 +168,153 @@ public partial class BoxViewModel : ObservableObject
         return tab;
     }
 
-    public Box ToModel() => new()
+    /// <summary>切换卷帘折叠状态（折叠至仅剩标题栏，或展开回原高度）。</summary>
+    public void ToggleCollapse()
     {
-        Id = Id,
-        Name = Name,
-        Key = Key,
-        X = X,
-        Y = Y,
-        Width = Width,
-        Height = Height,
-        AccentColor = AccentColor,
-        ViewMode = ViewMode,
-        Items = new(Items),
-        Tabs = new(Tabs)
-    };
+        if (IsCollapsed)
+        {
+            IsCollapsed = false;
+            Height = Math.Max(120, RestoreHeight);
+        }
+        else
+        {
+            RestoreHeight = Height > 50 ? Height : RestoreHeight;
+            IsCollapsed = true;
+            Height = 36;
+        }
+    }
+
+    /// <summary>按指定维度对当前展示的条目进行多维排序并更新序号。</summary>
+    public void SortItems(SortDimension dimension)
+    {
+        var targetCollection = DisplayItems;
+        if (targetCollection.Count <= 1) return;
+
+        var naturalComparer = new NaturalStringComparer();
+        List<BoxItem> sorted;
+        switch (dimension)
+        {
+            case SortDimension.Name:
+                sorted = targetCollection
+                    .OrderBy(it => it.DisplayName, naturalComparer)
+                    .ToList();
+                break;
+            case SortDimension.DateModified:
+                sorted = targetCollection
+                    .OrderByDescending(it => GetItemDateModified(it.TargetPath))
+                    .ThenBy(it => it.DisplayName, naturalComparer)
+                    .ToList();
+                break;
+            case SortDimension.Size:
+                sorted = targetCollection
+                    .OrderByDescending(it => GetItemFileSize(it.TargetPath))
+                    .ThenBy(it => it.DisplayName, naturalComparer)
+                    .ToList();
+                break;
+            case SortDimension.Type:
+                sorted = targetCollection
+                    .OrderBy(it => it.Type == ItemType.Folder ? 0 : (it.Type == ItemType.SystemIcon ? 1 : 2))
+                    .ThenBy(it => Path.GetExtension(it.TargetPath).ToLowerInvariant())
+                    .ThenBy(it => it.DisplayName, naturalComparer)
+                    .ToList();
+                break;
+            default:
+                return;
+        }
+
+        bool alreadySorted = true;
+        for (int i = 0; i < sorted.Count; i++)
+        {
+            if (!ReferenceEquals(targetCollection[i], sorted[i]))
+            {
+                alreadySorted = false;
+                break;
+            }
+        }
+        if (alreadySorted)
+        {
+            for (int i = 0; i < sorted.Count; i++)
+                sorted[i].Order = i;
+            return;
+        }
+
+        for (int i = 0; i < sorted.Count; i++)
+        {
+            sorted[i].Order = i;
+        }
+
+        for (int i = 0; i < sorted.Count; i++)
+        {
+            int oldIndex = targetCollection.IndexOf(sorted[i]);
+            if (oldIndex != i && oldIndex >= 0)
+            {
+                targetCollection.Move(oldIndex, i);
+            }
+        }
+    }
+
+    private static DateTime GetItemDateModified(string path)
+    {
+        try
+        {
+            if (File.Exists(path)) return File.GetLastWriteTime(path);
+            if (Directory.Exists(path)) return Directory.GetLastWriteTime(path);
+        }
+        catch { }
+        return DateTime.MinValue;
+    }
+
+    private static long GetItemFileSize(string path)
+    {
+        try
+        {
+            if (File.Exists(path)) return new FileInfo(path).Length;
+        }
+        catch { }
+        return 0;
+    }
+
+    public Box ToModel()
+    {
+        double saveX = X;
+        double saveY = Y;
+        if (IsDockedHidden && EdgeDock != BoxEdgeDock.None)
+        {
+            if (EdgeDock == BoxEdgeDock.Right) saveX = DockedScreenEdge - Width;
+            else if (EdgeDock == BoxEdgeDock.Left) saveX = DockedScreenEdge;
+            else if (EdgeDock == BoxEdgeDock.Top) saveY = DockedScreenEdge;
+        }
+
+        return new()
+        {
+            Id = Id,
+            Name = Name,
+            Key = Key,
+            X = saveX,
+            Y = saveY,
+            Width = Width,
+            Height = IsCollapsed ? (RestoreHeight > 50 ? RestoreHeight : Height) : Height,
+            AccentColor = AccentColor,
+            ViewMode = ViewMode,
+            Items = new(Items),
+            Tabs = new(Tabs),
+            IsCollapsed = IsCollapsed,
+            RestoreHeight = RestoreHeight,
+            AutoHideAtEdge = AutoHideAtEdge
+        };
+    }
+}
+
+internal sealed class NaturalStringComparer : IComparer<string?>
+{
+    [DllImport("shlwapi.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int StrCmpLogicalW(string? psz1, string? psz2);
+
+    public int Compare(string? x, string? y)
+    {
+        if (x is null && y is null) return 0;
+        if (x is null) return -1;
+        if (y is null) return 1;
+        return StrCmpLogicalW(x, y);
+    }
 }

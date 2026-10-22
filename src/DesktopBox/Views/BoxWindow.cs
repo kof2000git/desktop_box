@@ -1,7 +1,9 @@
 using System;
 using System.ComponentModel;
+using System.Threading;
 using System.Windows;
 using System.Windows.Interop;
+using System.Windows.Threading;
 using DesktopBox.Controls;
 using DesktopBox.ViewModels;
 
@@ -19,6 +21,7 @@ public sealed class BoxWindow : IDisposable
     private readonly HwndSource _source;
     private readonly IntPtr _handle;
     private readonly BoxControl _content;
+    private readonly Dispatcher _dispatcher;
     private bool _disposed;
 
     public BoxWindow(BoxViewModel box, MainViewModel mainVm, IntPtr parent)
@@ -40,6 +43,7 @@ public sealed class BoxWindow : IDisposable
         };
 
         _source = new HwndSource(parameters);
+        _dispatcher = _source.Dispatcher;
         _handle = _source.Handle;
         _source.Disposed += OnSourceDisposed;
         _source.CompositionTarget.BackgroundColor = System.Windows.Media.Colors.Transparent;
@@ -48,6 +52,7 @@ public sealed class BoxWindow : IDisposable
             DataContext = box
         };
         _source.RootVisual = _content;
+        Native.DwmApi.EnableAcrylicBackdrop(_handle, isDark: true);
         MoveResize(Native.User32.HWND_TOP);
         box.PropertyChanged += OnBoxPropertyChanged;
     }
@@ -116,6 +121,13 @@ public sealed class BoxWindow : IDisposable
 
     public void CloseForRemoval() => Dispose();
 
+    public void SetVisible(bool visible)
+    {
+        if (_disposed || _source.IsDisposed || !Native.User32.IsWindow(_handle))
+            return;
+        Native.User32.ShowWindow(_handle, visible ? Native.User32.SW_SHOWNOACTIVATE : 0);
+    }
+
     private void OnBoxPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (_disposed || _source.IsDisposed)
@@ -150,7 +162,7 @@ public sealed class BoxWindow : IDisposable
                 {
                     try
                     {
-                        _source.Dispatcher.BeginInvoke(new Action(() =>
+                        _dispatcher.BeginInvoke(new Action(() =>
                         {
                             if (!_disposed && !_source.IsDisposed)
                                 MoveResizeCore(_pendingInsertAfter, _pendingExtraFlags, force: true);
@@ -229,6 +241,7 @@ public sealed class BoxWindow : IDisposable
         _source.Disposed -= OnSourceDisposed;
         _source.RootVisual = null;
         _source.Dispose();
+        GC.SuppressFinalize(this);
     }
 
     private void OnSourceDisposed(object? sender, EventArgs e) => MarkDisposed();

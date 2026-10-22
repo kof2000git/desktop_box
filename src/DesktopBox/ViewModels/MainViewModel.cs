@@ -24,6 +24,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private readonly IDesktopIconsService _desktopIcons;
     private readonly ILocalizerService _localizer;
     private readonly IShellChangeNotifierService _shellChange;
+    private readonly IDesktopWatcherService? _desktopWatcher;
     private Timer? _debounce;
     private bool _disposed;
     private readonly object _systemIconRefreshGate = new();
@@ -33,6 +34,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public event EventHandler<Exception>? PersistenceFailed;
 
     public ObservableCollection<BoxViewModel> Boxes { get; } = new();
+
+    /// <summary>桌面自由/散落图标集合（未放入任何盒子的图标，或从盒子拖出到桌面的图标）。</summary>
+    public ObservableCollection<BoxItem> DesktopItems { get; } = new();
 
     /// <summary>用于自动布局新盒子的可用画布宽度(由 MainWindow 设置)。</summary>
     public double ScreenWidth { get; set; } = 1600;
@@ -50,6 +54,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>切换全局视图模式(由 BoxControl 右键菜单调用)。</summary>
     public void SetGlobalViewMode(ViewMode mode) => GlobalViewMode = mode;
+
+    /// <summary>读取当前持久化配置。</summary>
+    public AppSettings GetSettings() => _store.Load().Settings;
 
     /// <summary>把新建/加载的盒子加入集合并同步当前全局视图模式。</summary>
     private void AddBoxSynced(BoxViewModel box)
@@ -74,7 +81,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
                          IIconExtractorService icon, IOrganizeService organize,
                          ICategorizerService categorizer,
                          IDesktopIconsService desktopIcons, ILocalizerService localizer,
-                         IShellChangeNotifierService shellChange)
+                         IShellChangeNotifierService shellChange,
+                         IDesktopWatcherService? desktopWatcher = null)
     {
         _store = store;
         _parser = parser;
@@ -84,10 +92,19 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _desktopIcons = desktopIcons;
         _localizer = localizer;
         _shellChange = shellChange;
+        _desktopWatcher = desktopWatcher;
         // 语言切换后刷新所有程序生成盒子/标签的显示名(Header)
         _localizer.LanguageChanged += OnLanguageChanged;
         // 系统图标自动刷新:回收站清空/还原、此电脑盘符变化等 shell 通知 → 重新提取受影响图标
         _shellChange.SystemIconChanged += OnSystemIconChanged;
+
+        if (_desktopWatcher is not null)
+        {
+            _desktopWatcher.FileCreated += HandleExternalFileCreated;
+            _desktopWatcher.FileDeleted += HandleExternalFileDeleted;
+            _desktopWatcher.FileRenamed += HandleExternalFileRenamed;
+            _desktopWatcher.Start();
+        }
     }
 
     private void OnLanguageChanged(object? sender, EventArgs e) => RefreshAllHeaders();
@@ -151,9 +168,366 @@ public partial class MainViewModel : ObservableObject, IDisposable
             all.AddRange(vm.Items);
             foreach (var t in vm.Tabs) all.AddRange(t.Items);
         }
+        DesktopItems.Clear();
+        if (cfg.DesktopItems is not null)
+        {
+            foreach (var it in cfg.DesktopItems)
+            {
+                DesktopItems.Add(it);
+                all.Add(it);
+            }
+        }
+        // 方案 1 全托管模式严格互斥（二选一）：
+        // 若某个文件已经在盒子中，绝不能出现在桌面自由层中，清理冗余项
+        if (!cfg.Settings.MultiBoxOrganize)
+        {
+            ConsolidateMultiBoxesToSingleTabbedBox();
+        }
+
+        var boxedPaths = new HashSet<string>(
+            Boxes.SelectMany(b => b.Items.Concat(b.Tabs.SelectMany(t => t.Items)))
+                 .Select(i => i.TargetPath), StringComparer.OrdinalIgnoreCase);
+
+        var duplicatesOnDesktop = DesktopItems.Where(d => boxedPaths.Contains(d.TargetPath)).ToList();
+        foreach (var dup in duplicatesOnDesktop)
+        {
+            DesktopItems.Remove(dup);
+        }
+
+        SyncUnboxedDesktopFiles();
+
         // 图标缓存可能丢失(icons 目录被删/exe 被搬到别的路径):后台重提。
         // Extract 内部有 File.Exists 检查,命中则跳过、缺失则重建。
         if (all.Count > 0) ExtractIconsInBackground(all);
+    }
+
+    /// <summary>
+    /// 扫描桌面原生文件，将尚未加入任何盒子且尚未在桌面自由层的文件，自动纳入桌面自由层并排入网格。
+    /// </summary>
+    public void SyncUnboxedDesktopFiles()
+    {
+        try
+        {
+            var scanned = _organize.ScanAndCategorize();
+            var knownPaths = new HashSet<string>(AllItems().Select(i => i.TargetPath), StringComparer.OrdinalIgnoreCase);
+
+            var newDesktopFiles = scanned.Where(s => !knownPaths.Contains(s.Path)).ToList();
+            if (newDesktopFiles.Count == 0) return;
+
+            var toExtract = new List<BoxItem>();
+            foreach (var f in newDesktopFiles)
+            {
+                var (slotX, slotY) = Helpers.DesktopGridHelper.GetNextFreeSlot(DesktopItems);
+                var item = _parser.ParsePath(f.Path);
+                item.X = slotX;
+                item.Y = slotY;
+                item.BoxId = Guid.Empty;
+                item.DisplayName = OrganizeDisplayName(f.Path);
+                DesktopItems.Add(item);
+                toExtract.Add(item);
+            }
+
+            if (toExtract.Count > 0)
+            {
+                ExtractIconsInBackground(toExtract);
+                ScheduleSave();
+            }
+        }
+        catch (Exception ex)
+        {
+            App.LogError(ex, "MainViewModel.SyncUnboxedDesktopFiles");
+        }
+    }
+
+    /// <summary>
+    /// 将桌面自由图标对齐到网格（模仿 Windows 原生与 360 桌面整理）。
+    /// </summary>
+    public void AlignDesktopItemsToGrid()
+    {
+        var placed = new List<BoxItem>();
+        // 按照当前坐标排布顺序（先按X列排，再按Y行排），保持用户的相对桌面位置习惯
+        var sorted = DesktopItems.OrderBy(i => i.X).ThenBy(i => i.Y).ToList();
+        foreach (var item in sorted)
+        {
+            var (x, y) = Helpers.DesktopGridHelper.SnapToGrid(item.X, item.Y, placed);
+            item.X = x;
+            item.Y = y;
+            placed.Add(item);
+        }
+        ScheduleSave();
+    }
+
+    /// <summary>
+    /// 响应 Windows 内核通知：新下载/新建文件事件。
+    /// 若启用自动收纳，则自动归类到抽屉盒子对应标签；否则排入桌面自由网格。
+    /// </summary>
+    public void HandleExternalFileCreated(string path)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(path)) return;
+            if (!File.Exists(path) && !Directory.Exists(path)) return;
+
+            // 若已在任何地方（盒子或桌面自由层），不重复添加
+            if (AllItems().Any(i => string.Equals(i.TargetPath, path, StringComparison.OrdinalIgnoreCase)))
+                return;
+
+            var settings = GetSettings();
+            if (settings.AutoRouteNewFiles)
+            {
+                var rawCat = _categorizer.Categorize(path);
+
+                BoxViewModel? targetBox = null;
+                if (settings.MultiBoxOrganize)
+                {
+                    string boxKey = rawCat switch
+                    {
+                        "cat.apps" or "cat.shortcut" => "box.organize.apps",
+                        "cat.docs" or "cat.archive" => "box.organize.docs",
+                        "cat.folder" => "box.organize.folders",
+                        _ => "box.organize.others"
+                    };
+                    targetBox = Boxes.FirstOrDefault(b => b.Key == boxKey);
+                }
+
+                targetBox ??= Boxes.FirstOrDefault(b => b.Key == "box.organize") ?? Boxes.FirstOrDefault();
+
+                if (targetBox is not null)
+                {
+                    var item = _parser.ParsePath(path);
+                    item.BoxId = targetBox.Id;
+                    item.DisplayName = OrganizeDisplayName(path);
+
+                    if (targetBox.Tabs.Count > 0)
+                    {
+                        var tabKey = MapCategoryToTabKey(rawCat);
+                        var tab = targetBox.Tabs.FirstOrDefault(t => t.Key == tabKey) ?? NewTab(targetBox, tabKey);
+                        item.Order = tab.Items.Count;
+                        tab.Items.Add(item);
+                    }
+                    else
+                    {
+                        item.Order = targetBox.Items.Count;
+                        targetBox.Items.Add(item);
+                    }
+
+                    // 严格二选一互斥：若桌面层有此路径残留则移除
+                    var dup = DesktopItems.FirstOrDefault(d => string.Equals(d.TargetPath, path, StringComparison.OrdinalIgnoreCase));
+                    if (dup is not null) DesktopItems.Remove(dup);
+
+                    ExtractIconAsync(item);
+                    ScheduleSave();
+                    return;
+                }
+            }
+
+            // 未开启自动收纳或没有可用盒子时，作为桌面自由图标展示在桌面画布
+            var (slotX, slotY) = Helpers.DesktopGridHelper.GetNextFreeSlot(DesktopItems);
+            var freeItem = _parser.ParsePath(path);
+            freeItem.X = slotX;
+            freeItem.Y = slotY;
+            freeItem.BoxId = Guid.Empty;
+            freeItem.DisplayName = OrganizeDisplayName(path);
+            DesktopItems.Add(freeItem);
+
+            ExtractIconAsync(freeItem);
+            ScheduleSave();
+        }
+        catch (Exception ex)
+        {
+            App.LogError(ex, "MainViewModel.HandleExternalFileCreated");
+        }
+    }
+
+    /// <summary>
+    /// 响应 Windows 内核通知：外部删除文件事件。
+    /// 实时从桌面画布或抽屉盒子中同步移除，避免失效孤立图标。
+    /// </summary>
+    public void HandleExternalFileDeleted(string path)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(path)) return;
+            var settings = GetSettings();
+            if (!settings.RealtimeSyncDesktop) return;
+
+            bool changed = false;
+
+            var desktopItem = DesktopItems.FirstOrDefault(d => string.Equals(d.TargetPath, path, StringComparison.OrdinalIgnoreCase));
+            if (desktopItem is not null)
+            {
+                DesktopItems.Remove(desktopItem);
+                changed = true;
+            }
+
+            foreach (var b in Boxes)
+            {
+                var boxItem = b.Items.FirstOrDefault(i => string.Equals(i.TargetPath, path, StringComparison.OrdinalIgnoreCase));
+                if (boxItem is not null)
+                {
+                    b.Items.Remove(boxItem);
+                    changed = true;
+                }
+
+                foreach (var t in b.Tabs)
+                {
+                    var tabItem = t.Items.FirstOrDefault(i => string.Equals(i.TargetPath, path, StringComparison.OrdinalIgnoreCase));
+                    if (tabItem is not null)
+                    {
+                        t.Items.Remove(tabItem);
+                        changed = true;
+                    }
+                }
+            }
+
+            if (changed)
+            {
+                ScheduleSave();
+            }
+        }
+        catch (Exception ex)
+        {
+            App.LogError(ex, "MainViewModel.HandleExternalFileDeleted");
+        }
+    }
+
+    /// <summary>
+    /// 响应 Windows 内核通知：外部重命名事件。
+    /// 实时就地更新文件路径与显示名，并刷新图标。
+    /// </summary>
+    public void HandleExternalFileRenamed(string oldPath, string newPath)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(oldPath) || string.IsNullOrWhiteSpace(newPath)) return;
+            var settings = GetSettings();
+            if (!settings.RealtimeSyncDesktop) return;
+
+            bool changed = false;
+            var toExtract = new List<BoxItem>();
+
+            var desktopItem = DesktopItems.FirstOrDefault(d => string.Equals(d.TargetPath, oldPath, StringComparison.OrdinalIgnoreCase));
+            if (desktopItem is not null)
+            {
+                desktopItem.TargetPath = newPath;
+                desktopItem.DisplayName = OrganizeDisplayName(newPath);
+                toExtract.Add(desktopItem);
+                changed = true;
+            }
+
+            foreach (var b in Boxes)
+            {
+                var boxItem = b.Items.FirstOrDefault(i => string.Equals(i.TargetPath, oldPath, StringComparison.OrdinalIgnoreCase));
+                if (boxItem is not null)
+                {
+                    boxItem.TargetPath = newPath;
+                    boxItem.DisplayName = OrganizeDisplayName(newPath);
+                    toExtract.Add(boxItem);
+                    changed = true;
+                }
+
+                foreach (var t in b.Tabs)
+                {
+                    var tabItem = t.Items.FirstOrDefault(i => string.Equals(i.TargetPath, oldPath, StringComparison.OrdinalIgnoreCase));
+                    if (tabItem is not null)
+                    {
+                        tabItem.TargetPath = newPath;
+                        tabItem.DisplayName = OrganizeDisplayName(newPath);
+                        toExtract.Add(tabItem);
+                        changed = true;
+                    }
+                }
+            }
+
+            if (toExtract.Count > 0)
+            {
+                ExtractIconsInBackground(toExtract);
+            }
+
+            if (changed)
+            {
+                ScheduleSave();
+            }
+        }
+        catch (Exception ex)
+        {
+            App.LogError(ex, "MainViewModel.HandleExternalFileRenamed");
+        }
+    }
+
+    /// <summary>
+    /// 将条目从盒子移出到桌面自由层。物理文件保持在桌面不变，仅更新视图与坐标。
+    /// </summary>
+    public bool MoveItemToDesktop(BoxItem item, double dropX, double dropY)
+    {
+        RemoveItemAnywhere(item);
+        var (snapX, snapY) = Helpers.DesktopGridHelper.SnapToGrid(dropX, dropY, DesktopItems);
+        item.X = snapX;
+        item.Y = snapY;
+        item.BoxId = Guid.Empty;
+        DesktopItems.Add(item);
+        ExtractIconAsync(item);
+        ScheduleSave();
+        return true;
+    }
+
+    public bool MoveItemToDesktop(Guid itemId, double dropX, double dropY)
+    {
+        var found = FindItemAndContainer(itemId);
+        if (found is null) return false;
+        return MoveItemToDesktop(found.Value.Item, dropX, dropY);
+    }
+
+    public void MoveItemsToDesktop(IEnumerable<Guid> itemIds, double dropX, double dropY)
+    {
+        double curX = dropX;
+        double curY = dropY;
+        foreach (var id in itemIds)
+        {
+            var found = FindItemAndContainer(id);
+            if (found is not null)
+            {
+                MoveItemToDesktop(found.Value.Item, curX, curY);
+                curY += Helpers.DesktopGridHelper.CellHeight;
+            }
+        }
+    }
+
+    /// <summary>
+    /// 在桌面自由层上调整单个图标的位置。
+    /// </summary>
+    public void RepositionDesktopItem(BoxItem item, double dropX, double dropY)
+    {
+        var (snapX, snapY) = Helpers.DesktopGridHelper.SnapToGrid(dropX, dropY, DesktopItems.Where(i => i != item));
+        item.X = snapX;
+        item.Y = snapY;
+        ScheduleSave();
+    }
+
+    /// <summary>
+    /// 从外部拖入文件/URL 到桌面自由层。
+    /// </summary>
+    public void AddDesktopItem(string target, double dropX, double dropY)
+    {
+        if (string.IsNullOrWhiteSpace(target)) return;
+        var existing = DesktopItems.FirstOrDefault(d => string.Equals(d.TargetPath, target, StringComparison.OrdinalIgnoreCase));
+        if (existing is not null)
+        {
+            RepositionDesktopItem(existing, dropX, dropY);
+            return;
+        }
+
+        var item = target.StartsWith("http", StringComparison.OrdinalIgnoreCase)
+            ? _parser.ParseUrl(target)
+            : _parser.ParsePath(target);
+
+        var (snapX, snapY) = Helpers.DesktopGridHelper.SnapToGrid(dropX, dropY, DesktopItems);
+        item.X = snapX;
+        item.Y = snapY;
+        item.BoxId = Guid.Empty;
+        DesktopItems.Add(item);
+        ExtractIconAsync(item);
+        ScheduleSave();
     }
 
     [RelayCommand]
@@ -171,13 +545,34 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private void RemoveBox(BoxViewModel? box)
     {
         if (box is null) return;
+        foreach (var it in box.Items.Concat(box.Tabs.SelectMany(t => t.Items)).ToList())
+        {
+            MoveItemToDesktop(it, it.X, it.Y);
+        }
         Boxes.Remove(box);
         ScheduleSave();
+    }
+
+    /// <summary>双击桌面空白处触发的显隐切换事件。</summary>
+    public event EventHandler? DesktopVisibilityToggled;
+
+    /// <summary>切换所有桌面盒子与未归类图标的可见性（双击桌面空白处）。</summary>
+    [RelayCommand]
+    public void ToggleDesktopVisibility()
+    {
+        DesktopVisibilityToggled?.Invoke(this, EventArgs.Empty);
     }
 
     public void AddItemToBox(BoxViewModel box, string target)
     {
         if (string.IsNullOrWhiteSpace(target)) return;
+
+        // 若从桌面自由层拖入，从桌面自由层集合中移除（进入盒子，实现“二选一”）
+        var existingDesktop = DesktopItems.FirstOrDefault(d => string.Equals(d.TargetPath, target, StringComparison.OrdinalIgnoreCase));
+        if (existingDesktop is not null)
+        {
+            DesktopItems.Remove(existingDesktop);
+        }
 
         var item = target.StartsWith("http", StringComparison.OrdinalIgnoreCase)
             ? _parser.ParseUrl(target)
@@ -190,9 +585,95 @@ public partial class MainViewModel : ObservableObject, IDisposable
         ScheduleSave();
     }
 
-    /// <summary>从任意盒子(含任意标签)移除一个条目。</summary>
+    /// <summary>跨盒子/跨标签或从桌面自由层移动单个条目。</summary>
+    public bool MoveItemToBox(Guid itemId, BoxViewModel targetBox, BoxTab? targetTab)
+    {
+        var found = FindItemAndContainer(itemId);
+        if (found is null) return false;
+        var (item, sourceBox, sourceTab) = found.Value;
+
+        var targetList = targetBox.IsTabbed
+            ? (targetTab?.Items ?? targetBox.SelectedTab?.Items)
+            : targetBox.Items;
+
+        if (targetList is null) return false;
+
+        // 同一盒子同一标签内无需移动
+        if (sourceBox is not null && sourceBox.Id == targetBox.Id && Equals(sourceTab, targetTab ?? targetBox.SelectedTab))
+            return false;
+
+        // 去重：若目标已有该 TargetPath 的条目，则不重复添加，只需从源移除
+        var duplicate = targetList.FirstOrDefault(x => string.Equals(x.TargetPath, item.TargetPath, StringComparison.OrdinalIgnoreCase));
+        if (duplicate is not null)
+        {
+            RemoveItemAnywhere(item);
+            ScheduleSave();
+            return true;
+        }
+
+        // 从源容器中移除
+        if (sourceBox is null)
+        {
+            DesktopItems.Remove(item);
+        }
+        else if (sourceTab is not null)
+        {
+            sourceTab.Items.Remove(item);
+        }
+        else
+        {
+            sourceBox.Items.Remove(item);
+        }
+
+        // 更新状态并加入目标
+        item.BoxId = targetBox.Id;
+        item.Order = targetList.Count;
+        targetList.Add(item);
+
+        ScheduleSave();
+        return true;
+    }
+
+    /// <summary>跨盒子/跨标签批量移动多个条目。</summary>
+    public void MoveItemsToBox(IEnumerable<Guid> itemIds, BoxViewModel targetBox, BoxTab? targetTab)
+    {
+        bool anyMoved = false;
+        foreach (var id in itemIds)
+        {
+            if (MoveItemToBox(id, targetBox, targetTab))
+                anyMoved = true;
+        }
+        if (anyMoved) ScheduleSave();
+    }
+
+    public (BoxItem Item, BoxViewModel? Box, BoxTab? Tab)? FindItemAndContainer(Guid itemId)
+    {
+        var inDesktop = DesktopItems.FirstOrDefault(i => i.Id == itemId);
+        if (inDesktop is not null) return (inDesktop, null, null);
+
+        foreach (var box in Boxes)
+        {
+            var inItems = box.Items.FirstOrDefault(i => i.Id == itemId);
+            if (inItems is not null) return (inItems, box, null);
+
+            foreach (var tab in box.Tabs)
+            {
+                var inTab = tab.Items.FirstOrDefault(i => i.Id == itemId);
+                if (inTab is not null) return (inTab, box, tab);
+            }
+        }
+        return null;
+    }
+
+    /// <summary>从任意盒子(含任意标签)或桌面自由层移除一个条目。</summary>
     public void RemoveItemAnywhere(BoxItem item)
     {
+        if (DesktopItems.Remove(item))
+        {
+            ScheduleSave();
+            return;
+        }
+
         foreach (var box in Boxes)
         {
             if (box.Items.Remove(item)) { ScheduleSave(); return; }
@@ -237,7 +718,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     // ---- 选中态 + 批量操作(跨盒子):所有 BoxItem.IsSelected 汇总 ----
 
-    /// <summary>遍历所有盒子(含标签)的条目。选中操作/批量操作用。</summary>
+    /// <summary>遍历所有盒子(含标签)及桌面自由层的条目。选中操作/批量操作用。</summary>
     public IEnumerable<BoxItem> AllItems()
     {
         foreach (var box in Boxes)
@@ -246,6 +727,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             foreach (var t in box.Tabs)
                 foreach (var it in t.Items) yield return it;
         }
+        foreach (var it in DesktopItems) yield return it;
     }
 
     /// <summary>清除所有选中(点空白/单选新项时调用)。</summary>
@@ -280,15 +762,20 @@ public partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>获取所有选中的条目。</summary>
     public List<BoxItem> GetSelectedItems() => AllItems().Where(i => i.IsSelected).ToList();
 
-    /// <summary>批量从盒子移除选中的条目(不删文件本体)。
-    /// 按 TargetPath 全删:同一文件可能在盒子多个标签里有重复条目(历史整理遗留),
-    /// 只移除选中那条会留下幽灵条目,导致整理时该文件不被当成新文件而无法回来。</summary>
+    /// <summary>批量从盒子移除选中的条目，移入桌面自由层。</summary>
     public void RemoveSelected()
     {
         var selected = GetSelectedItems();
         if (selected.Count == 0) return;
-        var paths = selected.Select(i => i.TargetPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        RemoveItemsByPath(paths);
+        foreach (var it in selected)
+        {
+            RemoveItemAnywhere(it);
+            var (slotX, slotY) = Helpers.DesktopGridHelper.GetNextFreeSlot(DesktopItems);
+            it.X = slotX;
+            it.Y = slotY;
+            it.BoxId = Guid.Empty;
+            DesktopItems.Add(it);
+        }
         ScheduleSave();
     }
 
@@ -311,9 +798,181 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    // ---- 一键整理(增量):只把桌面新文件分类并入「桌面整理」标签盒子 ----
+    // ---- 一键整理(增量):多独立盒子排布 / 单标签盒子模式 ----
     [RelayCommand]
     private void Organize()
+    {
+        var settings = _store.Load().Settings;
+        if (settings.MultiBoxOrganize)
+            OrganizeMultiBoxes();
+        else
+            OrganizeSingleTabbedBox();
+    }
+
+    private void OrganizeMultiBoxes()
+    {
+        var scanned = _organize.ScanAndCategorize();
+        var existing = new HashSet<string>(
+            Boxes.SelectMany(b => b.Items.Concat(b.Tabs.SelectMany(t => t.Items))).Select(i => i.TargetPath),
+            StringComparer.OrdinalIgnoreCase);
+        var newEntries = scanned.Where(s => !existing.Contains(s.Path)).ToList();
+
+        Rect workArea;
+        try
+        {
+            workArea = SystemParameters.WorkArea;
+            if (workArea.Width <= 0 || workArea.Height <= 0)
+                workArea = new Rect(0, 0, 1920, 1080);
+        }
+        catch
+        {
+            workArea = new Rect(0, 0, 1920, 1080);
+        }
+
+        const double BoxW = 280;
+        const double MarginRight = 24;
+        const double MarginTop = 24;
+        const double GapY = 14;
+        const double GapX = 16;
+
+        double curX = Math.Max(20, workArea.Right - BoxW - MarginRight);
+        double curY = workArea.Top + MarginTop;
+
+        var existingOrganizeBoxes = Boxes.Where(b => b.Key?.StartsWith("box.organize.") == true).ToList();
+        if (existingOrganizeBoxes.Count > 0)
+        {
+            var maxBottom = existingOrganizeBoxes.Max(b => b.Y + b.Height);
+            if (maxBottom + 180 <= workArea.Bottom - 20)
+            {
+                curY = maxBottom + GapY;
+                curX = existingOrganizeBoxes.First().X;
+            }
+        }
+
+        var allItems = new List<BoxItem>();
+        var touchedBoxes = new List<BoxViewModel>(existingOrganizeBoxes);
+
+        var categoryGroups = new (string BoxKey, string LocKey, Func<string, bool> Matcher)[]
+        {
+            ("box.organize.apps",    "cat.apps",   c => c is "cat.apps" or "cat.shortcut"),
+            ("box.organize.docs",    "cat.docs",   c => c is "cat.docs" or "cat.archive"),
+            ("box.organize.folders", "cat.folder", c => c is "cat.folder"),
+            ("box.organize.others",  "cat.other",  c => c is not ("cat.apps" or "cat.shortcut" or "cat.docs" or "cat.archive" or "cat.folder"))
+        };
+
+        foreach (var def in categoryGroups)
+        {
+            var matchingEntries = newEntries.Where(e => def.Matcher(e.Category)).ToList();
+            var box = Boxes.FirstOrDefault(b => b.Key == def.BoxKey);
+
+            if (box is null)
+            {
+                if (matchingEntries.Count == 0) continue;
+
+                double h = Math.Clamp(180 + (matchingEntries.Count / 3) * 40, 200, 320);
+                if (curY + h > workArea.Bottom - 20)
+                {
+                    curX = Math.Max(20, curX - BoxW - GapX);
+                    curY = workArea.Top + MarginTop;
+                }
+
+                box = new BoxViewModel(new Box
+                {
+                    Key = def.BoxKey,
+                    Name = _localizer[def.LocKey],
+                    Width = BoxW,
+                    Height = h,
+                    X = curX,
+                    Y = curY
+                });
+                AddBoxSynced(box);
+                curY += h + GapY;
+            }
+
+            if (!touchedBoxes.Contains(box)) touchedBoxes.Add(box);
+
+            foreach (var it in matchingEntries.OrderBy(e => System.IO.Path.GetFileName(e.Path)))
+            {
+                var desktopItem = DesktopItems.FirstOrDefault(d => string.Equals(d.TargetPath, it.Path, StringComparison.OrdinalIgnoreCase));
+                if (desktopItem is not null) DesktopItems.Remove(desktopItem);
+
+                var item = _parser.ParsePath(it.Path);
+                item.BoxId = box.Id;
+                item.DisplayName = OrganizeDisplayName(it.Path);
+                item.Order = box.Items.Count;
+                box.Items.Add(item);
+                allItems.Add(item);
+            }
+        }
+
+        bool sysAdded = false;
+        var sysBox = Boxes.FirstOrDefault(b => b.Key is "box.organize.sysicons" or "box.systemicons");
+        if (sysBox is null && touchedBoxes.Count > 0)
+        {
+            double h = 180;
+            if (curY + h > workArea.Bottom - 20)
+            {
+                curX = Math.Max(20, curX - BoxW - GapX);
+                curY = workArea.Top + MarginTop;
+            }
+            sysBox = new BoxViewModel(new Box
+            {
+                Key = "box.organize.sysicons",
+                Name = _localizer["tab.sysicons"],
+                Width = BoxW,
+                Height = h,
+                X = curX,
+                Y = curY
+            });
+            AddBoxSynced(sysBox);
+            touchedBoxes.Add(sysBox);
+
+            foreach (var sDef in SystemIcons.Definitions)
+            {
+                var item = new BoxItem
+                {
+                    Type = ItemType.SystemIcon,
+                    TargetPath = sDef.Clsid,
+                    DisplayName = sDef.Name,
+                    BoxId = sysBox.Id,
+                    Order = sysBox.Items.Count
+                };
+                sysBox.Items.Add(item);
+                allItems.Add(item);
+            }
+            sysAdded = true;
+        }
+
+        _organize.RecordBoxIds(touchedBoxes.Select(b => b.Id));
+
+        // 方案 1 全托管模式：整理后清空已入盒的桌面自由层条目，彻底杜绝重复！
+        var allBoxed = new HashSet<string>(
+            Boxes.SelectMany(b => b.Items.Concat(b.Tabs.SelectMany(t => t.Items)))
+                 .Select(i => i.TargetPath), StringComparer.OrdinalIgnoreCase);
+        var duplicatesAfterOrganize = DesktopItems.Where(d => allBoxed.Contains(d.TargetPath)).ToList();
+        foreach (var d in duplicatesAfterOrganize) DesktopItems.Remove(d);
+
+        Save();
+        Services.LogService.Info("Organize.MultiBox.Done",
+            $"new={newEntries.Count} boxesTotal={Boxes.Count} organizeBoxes={touchedBoxes.Count}");
+
+        if (allItems.Count > 0) ExtractIconsInBackground(allItems);
+
+        string msg;
+        if (newEntries.Count == 0)
+        {
+            msg = sysAdded ? _localizer["dialog.organize.empty.sysAdded"] : _localizer["dialog.organize.empty.done"];
+        }
+        else
+        {
+            msg = string.Format(_localizer["dialog.organize.multibox.done"],
+                newEntries.Count,
+                sysAdded ? _localizer["dialog.organize.sysIconsTag"] : "");
+        }
+        InputDialog.Inform(msg);
+    }
+
+    private void OrganizeSingleTabbedBox()
     {
         // 找整理盒子:manifest 指向 → 失效则回退找现有「桌面整理」标签盒子 → 都没有才新建。
         // 回退查找可防止 manifest 丢失/损坏时重复建盒子。
@@ -323,7 +982,26 @@ public partial class MainViewModel : ObservableObject, IDisposable
         bool firstTime = box is null;
 
         if (box is null)
-            AddBoxSynced(box = new BoxViewModel(new Box { Key = "box.organize", Name = _localizer["box.organize"], Width = 300, Height = 380, X = 40, Y = 40 }));
+        {
+            var workArea = SystemParameters.WorkArea;
+            double defaultW = 360;
+            double defaultH = Math.Min(620, workArea.Height - 60);
+            double defaultX = Math.Max(20, workArea.Right - defaultW - 24);
+            double defaultY = workArea.Top + 24;
+            box = new BoxViewModel(new Box
+            {
+                Key = "box.organize",
+                Name = _localizer["box.organize"],
+                Width = defaultW,
+                Height = defaultH,
+                X = defaultX,
+                Y = defaultY
+            });
+            AddBoxSynced(box);
+        }
+
+        box = ConsolidateMultiBoxesToSingleTabbedBox(box);
+        if (box is null) return;
         _organize.RecordBoxIds(new[] { box.Id });   // 始终刷新,确保 manifest 指向当前整理盒子
 
         // 去重:整理盒子历史可能存在同一文件的重复条目(旧版整理逻辑/多次手动拖入),
@@ -344,12 +1022,15 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         var allItems = new List<BoxItem>();
         BoxTab? firstChangedTab = null;   // 第一个收到新文件的标签:整理后切到它,让用户立即看到结果
-        foreach (var g in newEntries.GroupBy(e => e.Category).OrderBy(g => CategoryOrder(g.Key)))
+        foreach (var g in newEntries.GroupBy(e => MapCategoryToTabKey(e.Category)).OrderBy(g => CategoryOrder(g.Key)))
         {
             var tab = box.Tabs.FirstOrDefault(t => t.Key == g.Key) ?? NewTab(box, g.Key);
             firstChangedTab ??= tab;
             foreach (var it in g.OrderBy(e => System.IO.Path.GetFileName(e.Path)))
             {
+                var desktopItem = DesktopItems.FirstOrDefault(d => string.Equals(d.TargetPath, it.Path, StringComparison.OrdinalIgnoreCase));
+                if (desktopItem is not null) DesktopItems.Remove(desktopItem);
+
                 var item = _parser.ParsePath(it.Path);
                 item.BoxId = box.Id;
                 item.DisplayName = OrganizeDisplayName(it.Path);
@@ -362,21 +1043,32 @@ public partial class MainViewModel : ObservableObject, IDisposable
         // 系统图标标签(首次或缺失时补上,放最后)
         bool sysAdded = EnsureSystemIconsTab(box, allItems);
 
+        // 保持标签顺序规整：常用软件、文档资料、我的文件夹、未归类、系统图标
+        var desiredOrder = new[] { CategorizerService.Program, CategorizerService.Document, CategorizerService.FolderCat, CategorizerService.Other, "tab.sysicons" };
+        var orderedTabs = box.Tabs.OrderBy(t => {
+            int idx = Array.IndexOf(desiredOrder, t.Key);
+            return idx >= 0 ? idx : 99;
+        }).ToList();
+        for (int i = 0; i < orderedTabs.Count; i++)
+        {
+            int oldIdx = box.Tabs.IndexOf(orderedTabs[i]);
+            if (oldIdx != i && oldIdx >= 0) box.Tabs.Move(oldIdx, i);
+        }
+
         // 切到第一个有新文件的标签;无新增时保持首个标签。避免新增文件在其它标签而用户以为"没回来"。
         box.SelectedTab = firstChangedTab ?? box.Tabs.FirstOrDefault();
+
+        // 方案 1 全托管模式：整理后清空已入盒的桌面自由层条目，彻底杜绝重复！
+        var allBoxedSingle = new HashSet<string>(
+            Boxes.SelectMany(b => b.Items.Concat(b.Tabs.SelectMany(t => t.Items)))
+                 .Select(i => i.TargetPath), StringComparer.OrdinalIgnoreCase);
+        var duplicatesAfterSingle = DesktopItems.Where(d => allBoxedSingle.Contains(d.TargetPath)).ToList();
+        foreach (var d in duplicatesAfterSingle) DesktopItems.Remove(d);
+
         Save();
         Services.LogService.Info("Organize.Done",
             $"new={newEntries.Count} boxes={Boxes.Count} organizeBox={box.Id} tabs={box.Tabs.Count}");
         if (allItems.Count > 0) ExtractIconsInBackground(allItems);
-
-        // 整理后隐藏桌面图标:盒子已收纳这些图标,桌面再显示就重复了。告知用户如何还原显示。
-        bool hidIcons = false;
-        if (DesktopIconsVisible)
-        {
-            _desktopIcons.SetVisible(false);
-            DesktopIconsVisible = false;
-            hidIcons = true;
-        }
 
         string msg;
         if (newEntries.Count == 0)
@@ -390,8 +1082,75 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 newEntries.Count,
                 sysAdded ? _localizer["dialog.organize.sysIconsTag"] : "");
         }
-        if (hidIcons) msg += _localizer["dialog.organize.hidIcons"];
         InputDialog.Inform(msg);
+    }
+
+    /// <summary>
+    /// 将历史分散的独立整理盒子（box.organize.*）合并收纳到单个多标签整理盒子中（360 风格）。
+    /// </summary>
+    public BoxViewModel? ConsolidateMultiBoxesToSingleTabbedBox(BoxViewModel? targetBox = null)
+    {
+        var multiBoxes = Boxes.Where(b => b.Key != null && b.Key.StartsWith("box.organize.")).ToList();
+        if (multiBoxes.Count == 0 && targetBox is not null) return targetBox;
+        if (multiBoxes.Count == 0 && !Boxes.Any(b => b.Key == "box.organize")) return null;
+
+        var box = targetBox ?? Boxes.FirstOrDefault(b => b.Key == "box.organize");
+        if (box is null)
+        {
+            var workArea = SystemParameters.WorkArea;
+            double defaultW = 360;
+            double defaultH = Math.Min(620, workArea.Height - 60);
+            double defaultX = Math.Max(20, workArea.Right - defaultW - 24);
+            double defaultY = workArea.Top + 24;
+            box = new BoxViewModel(new Box
+            {
+                Key = "box.organize",
+                Name = _localizer["box.organize"],
+                Width = defaultW,
+                Height = defaultH,
+                X = defaultX,
+                Y = defaultY
+            });
+            AddBoxSynced(box);
+        }
+
+        foreach (var mb in multiBoxes.Where(b => b.Id != box.Id).ToList())
+        {
+            string targetTabKey = mb.Key switch
+            {
+                "box.organize.apps" => CategorizerService.Program,
+                "box.organize.docs" => CategorizerService.Document,
+                "box.organize.folders" => CategorizerService.FolderCat,
+                "box.organize.sysicons" => "tab.sysicons",
+                _ => CategorizerService.Other
+            };
+
+            var tab = box.Tabs.FirstOrDefault(t => t.Key == targetTabKey) ?? NewTab(box, targetTabKey);
+            foreach (var it in mb.Items.Concat(mb.Tabs.SelectMany(t => t.Items)))
+            {
+                if (!tab.Items.Any(existingItem => string.Equals(existingItem.TargetPath, it.TargetPath, StringComparison.OrdinalIgnoreCase)))
+                {
+                    it.BoxId = box.Id;
+                    it.Order = tab.Items.Count;
+                    tab.Items.Add(it);
+                }
+            }
+            Boxes.Remove(mb);
+        }
+
+        var desiredOrder = new[] { CategorizerService.Program, CategorizerService.Document, CategorizerService.FolderCat, CategorizerService.Other, "tab.sysicons" };
+        var orderedTabs = box.Tabs.OrderBy(t => {
+            int idx = Array.IndexOf(desiredOrder, t.Key);
+            return idx >= 0 ? idx : 99;
+        }).ToList();
+        for (int i = 0; i < orderedTabs.Count; i++)
+        {
+            int oldIdx = box.Tabs.IndexOf(orderedTabs[i]);
+            if (oldIdx != i && oldIdx >= 0) box.Tabs.Move(oldIdx, i);
+        }
+
+        box.SelectedTab = box.Tabs.FirstOrDefault();
+        return box;
     }
 
     /// <summary>新建分类标签并加入盒子。catKey 是分类稳定 key(cat.xxx);Name 用当前语言翻译作可读备份。</summary>
@@ -466,7 +1225,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
             {
                 if (it.Type == ItemType.SystemIcon) continue;
                 if (it.TargetPath.StartsWith("::", StringComparison.Ordinal)) continue;
-                var catKey = _categorizer.Categorize(it.TargetPath);
+                var rawCat = _categorizer.Categorize(it.TargetPath);
+                var catKey = MapCategoryToTabKey(rawCat);
                 if (!string.Equals(catKey, t.Key, StringComparison.Ordinal))
                     moves.Add((it, t, catKey));
             }
@@ -480,6 +1240,17 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
         if (moves.Count > 0)
             App.LogError(new Exception($"ReclassifyOrganizeBox moved {moves.Count} item(s)"), "Organize.reclassify");
+    }
+
+    private static string MapCategoryToTabKey(string category)
+    {
+        if (category is CategorizerService.Program or CategorizerService.Shortcut)
+            return CategorizerService.Program; // 常用软件
+        if (category is CategorizerService.Document or CategorizerService.Archive)
+            return CategorizerService.Document; // 文档资料
+        if (category is CategorizerService.FolderCat)
+            return CategorizerService.FolderCat; // 我的文件夹
+        return CategorizerService.Other; // 未归类
     }
 
     private static int CategoryOrder(string c)
@@ -836,12 +1607,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
             cfg.Settings.GlobalViewMode = GlobalViewMode;
             int order = 0;
             // 快照:避免后台线程枚举时集合被 UI 线程修改
-            foreach (var b in Boxes.ToList())
+            foreach (var b in Boxes)
             {
                 var m = b.ToModel();
                 m.Order = order++;
                 cfg.Boxes.Add(m);
             }
+            cfg.DesktopItems = DesktopItems.ToList();
             _store.Save(cfg);
             return true;
         }

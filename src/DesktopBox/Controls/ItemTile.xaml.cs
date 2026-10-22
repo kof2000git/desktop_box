@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using DesktopBox.Models;
 using DesktopBox.Services;
 using DesktopBox.Views;
@@ -42,20 +43,58 @@ public partial class ItemTile : UserControl
         {
             try { WpfUiAnimationGuard.UnfreezeSubtree(this); } catch { }
         };
-        DataContextChanged += (_, _) =>
+        Unloaded += (_, _) =>
         {
-            SetFallback();
-            ApplyLayout();
+            if (_subscribedItem is not null)
+            {
+                _subscribedItem.PropertyChanged -= OnItemPropertyChanged;
+                _subscribedItem = null;
+            }
         };
+        DataContextChanged += OnDataContextChanged;
         // 单击选中(普通=单选,Ctrl=多选)。不拦截双击打开(OnDoubleClick 仍触发)。
         PreviewMouseLeftButtonDown += OnTileMouseDown;
         PreviewMouseMove += OnTileMouseMove;
         PreviewMouseLeftButtonUp += OnTileMouseUp;
     }
 
+    private BoxItem? _subscribedItem;
+
+    private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (_subscribedItem is not null)
+        {
+            _subscribedItem.PropertyChanged -= OnItemPropertyChanged;
+            _subscribedItem = null;
+        }
+
+        if (DataContext is BoxItem item)
+        {
+            _subscribedItem = item;
+            item.PropertyChanged += OnItemPropertyChanged;
+        }
+
+        SetFallback();
+        ApplyLayout();
+    }
+
+    private void OnItemPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(BoxItem.IconCachePath))
+        {
+            if (Dispatcher.CheckAccess())
+            {
+                SetFallback();
+            }
+            else
+            {
+                Dispatcher.BeginInvoke(new Action(SetFallback));
+            }
+        }
+    }
+
     private void OnTileMouseDown(object sender, MouseButtonEventArgs e)
     {
-        if (Item is null) return;
         if (e.ClickCount >= 2)
         {
             Item.IsSelected = true;
@@ -79,24 +118,93 @@ public partial class ItemTile : UserControl
             return;
 
         _dragCandidate = false;
-        var data = ItemDragDrop.CreateFileDropData(item);
         var vm = App.Services.GetRequiredService<ViewModels.MainViewModel>();
+        var selectedItems = vm.GetSelectedItems();
+        var extraItems = (item.IsSelected && selectedItems.Count > 1) ? selectedItems : null;
+        var data = ItemDragDrop.CreateFileDropData(item, extraItems);
         var boxBounds = vm.Boxes
             .Select(b => new Rect(b.X, b.Y, b.Width, b.Height))
             .ToList();
 
         using var desktopDrop = DesktopDropOverlay.TryCreate(boxBounds);
+
+        // 创建跟随光标的拖拽半透明动效窗口
+        var dragVisual = new DragVisualWindow(item, extraItems?.Count ?? 1);
+        Native.User32.GetCursorPos(out var startPt);
+        dragVisual.Show();
+        dragVisual.UpdatePosition(startPt.X, startPt.Y);
+
+        GiveFeedbackEventHandler onGiveFeedback = (s, args) =>
+        {
+            if (Native.User32.GetCursorPos(out var pt))
+            {
+                dragVisual.UpdatePosition(pt.X, pt.Y);
+            }
+        };
+
+        bool dragCancelled = false;
+        QueryContinueDragEventHandler onQueryContinueDrag = (s, args) =>
+        {
+            if (args.Action == DragAction.Cancel)
+            {
+                dragCancelled = true;
+            }
+        };
+
+        this.GiveFeedback += onGiveFeedback;
+        this.QueryContinueDrag += onQueryContinueDrag;
+        DragDropEffects result = DragDropEffects.None;
+        ItemDragDrop.IsDragging = true;
         try
         {
-            DragDrop.DoDragDrop(this, data, DragDropEffects.Copy);
+            result = DragDrop.DoDragDrop(this, data, DragDropEffects.Copy | DragDropEffects.Move);
         }
         catch (Exception ex)
         {
             App.LogError(ex, "ItemTile.DragOut");
         }
+        finally
+        {
+            ItemDragDrop.IsDragging = false;
+            this.GiveFeedback -= onGiveFeedback;
+            this.QueryContinueDrag -= onQueryContinueDrag;
+            try { dragVisual.Close(); } catch { }
+        }
 
-        if (desktopDrop?.DroppedOnDesktop == true && ReferenceEquals(Item, item))
-            RemoveFromBox();
+        bool droppedOnDesktop = false;
+        if (!dragCancelled)
+        {
+            if (desktopDrop?.DroppedOnDesktop == true || dragVisual.Dropped)
+            {
+                droppedOnDesktop = true;
+            }
+            else if (Native.User32.GetCursorPos(out var endPt))
+            {
+                bool droppedInsideBox = vm.Boxes.Any(b =>
+                    endPt.X >= b.X && endPt.X <= b.X + b.Width &&
+                    endPt.Y >= b.Y && endPt.Y <= b.Y + b.Height);
+
+                if (!droppedInsideBox)
+                {
+                    var targetHwnd = Native.User32.WindowFromPoint(endPt.X, endPt.Y);
+                    if (Native.User32.IsDesktopWindow(targetHwnd) || result != DragDropEffects.None)
+                    {
+                        droppedOnDesktop = true;
+                    }
+                }
+            }
+        }
+
+        if (droppedOnDesktop && ReferenceEquals(Item, item))
+        {
+            var found = vm.FindItemAndContainer(item.Id);
+            if (found is not null && found.Value.Box is not null)
+            {
+                Native.User32.GetCursorPos(out var endPt);
+                var itemsToMove = extraItems is not null && extraItems.Count > 1 ? extraItems : new List<BoxItem> { item };
+                vm.MoveItemsToDesktop(itemsToMove.Select(i => i.Id), endPt.X, endPt.Y);
+            }
+        }
         e.Handled = true;
     }
 
@@ -108,8 +216,32 @@ public partial class ItemTile : UserControl
         if (DataContext is not BoxItem item) return;
         FallbackText.Text = GetGlyph(item);
         Fallback.Background = Brushes.Transparent;
-        bool hasIcon = !string.IsNullOrEmpty(item.IconCachePath);
-        Img.Visibility = hasIcon ? Visibility.Visible : Visibility.Collapsed;
+        bool hasIcon = !string.IsNullOrEmpty(item.IconCachePath) && File.Exists(item.IconCachePath);
+        if (hasIcon)
+        {
+            try
+            {
+                var bmp = new BitmapImage();
+                bmp.BeginInit();
+                bmp.UriSource = new Uri(item.IconCachePath!, UriKind.Absolute);
+                bmp.CacheOption = BitmapCacheOption.OnLoad;
+                bmp.EndInit();
+                bmp.Freeze();
+                Img.Source = bmp;
+            }
+            catch
+            {
+                // Fallback to existing binding source if manual load fails
+            }
+            Img.Visibility = Visibility.Visible;
+            Fallback.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            Img.Source = null;
+            Img.Visibility = Visibility.Collapsed;
+            Fallback.Visibility = Visibility.Visible;
+        }
     }
 
     private static string GetGlyph(BoxItem item)
@@ -260,7 +392,6 @@ public partial class ItemTile : UserControl
 
     private void OpenItem()
     {
-        if (Item is null) return;
         if (IsLocalPathItem(Item) && !TargetExists(Item.TargetPath))
         {
             NotifyTargetUnavailable();
@@ -403,7 +534,6 @@ public partial class ItemTile : UserControl
 
     private void NotifyTargetUnavailable()
     {
-        if (Item is null) return;
         InputDialog.Inform(string.Format(Localizer["dialog.targetGone"], Item.DisplayName));
     }
 
@@ -473,7 +603,6 @@ public partial class ItemTile : UserControl
 
     private void OpenLocation()
     {
-        if (Item is null) return;
         try
         {
             var original = Item.TargetPath;
@@ -491,7 +620,6 @@ public partial class ItemTile : UserControl
     /// <summary>从盒子移除当前磁贴(不删文件本体)。</summary>
     private void RemoveFromBox()
     {
-        if (Item is null) return;
         var vm = App.Services.GetRequiredService<ViewModels.MainViewModel>();
         vm.RemoveItemAnywhere(Item);
     }

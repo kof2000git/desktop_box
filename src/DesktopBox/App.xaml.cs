@@ -214,8 +214,10 @@ public partial class App : Application
         s.AddSingleton<ILocalizerService, LocalizerService>();
         s.AddSingleton<IDesktopIconsService, DesktopIconsService>();
         s.AddSingleton<IShellChangeNotifierService, ShellChangeNotifierService>();
+        s.AddSingleton<IDesktopWatcherService, DesktopWatcherService>();
         s.AddSingleton<IShellMenuRunner, ShellMenuProcessRunner>();
         s.AddSingleton<FirstLetterKeyboardNavigator>();
+        s.AddSingleton<Controls.DesktopDoubleClickHandler>();
         s.AddSingleton<MainViewModel>();
         s.AddSingleton<SettingsViewModel>();
         s.AddSingleton<MainWindow>();
@@ -251,8 +253,8 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
-        (Services as IDisposable)?.Dispose();
         BeginShutdown();
+        (Services as IDisposable)?.Dispose();
         try { _mutex?.ReleaseMutex(); } catch { }
         global::DesktopBox.Services.LogService.Flush();
         _mutex?.Dispose();

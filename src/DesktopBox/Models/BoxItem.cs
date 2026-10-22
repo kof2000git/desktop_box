@@ -11,6 +11,9 @@ public partial class BoxItem : ObservableObject
     public string TargetPath { get; set; } = "";
     public string DisplayName { get; set; } = "";
 
+    [ObservableProperty] private double _x;
+    [ObservableProperty] private double _y;
+
     [ObservableProperty] private string? _iconCachePath;
 
     /// <summary>是否被选中(单选/Ctrl多选)。选中时磁贴显示半透明蓝色高亮(资源管理器风格)。</summary>

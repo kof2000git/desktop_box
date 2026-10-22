@@ -17,6 +17,16 @@ public static class AppPaths
     /// <summary>整理盒子 id 清单(organize.json)。</summary>
     public static string OrganizePath => Path.Combine(DataDir, "organize.json");
 
+    /// <summary>抽屉盒子文件物理存储根目录。放入盒子的文件存放在各自盒子的子目录下，实现桌面与抽屉二选一。</summary>
+    public static string BoxesStorageDir => Path.Combine(DataDir, "BoxesStorage");
+
+    public static string GetBoxStorageDir(Guid boxId)
+    {
+        var dir = Path.Combine(BoxesStorageDir, boxId.ToString("N"));
+        if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+        return dir;
+    }
+
     /// <summary>图标缓存目录(可重建)。</summary>
     public static string IconCacheDir => Path.Combine(DataDir, "icons");
 

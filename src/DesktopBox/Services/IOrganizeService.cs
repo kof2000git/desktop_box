@@ -16,4 +16,7 @@ public interface IOrganizeService
 
     /// <summary>读取整理盒子 id;无记录返回 null。</summary>
     Guid? GetOrganizeBoxId();
+
+    /// <summary>读取所有已记录的整理盒子 id 列表。</summary>
+    List<Guid> GetOrganizeBoxIds();
 }

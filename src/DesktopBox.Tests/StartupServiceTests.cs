@@ -1,4 +1,4 @@
-using DesktopBox.Services;
+﻿using DesktopBox.Services;
 using FluentAssertions;
 using System.IO;
 

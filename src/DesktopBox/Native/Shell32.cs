@@ -69,6 +69,16 @@ public static class Shell32
     public const uint SHCNRF_ShellLevel = 0x0002;
     public const uint SHCNRF_NewDelivery = 0x8000;       // 接收指针形式的 PIDL 列表(必须配合此标志)
 
+    public const uint SHCNF_PATHW = 0x0005;
+    public const uint SHCNF_FLUSH = 0x1000;
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    public static extern void SHChangeNotify(
+        uint wEventId,
+        uint uFlags,
+        [MarshalAs(UnmanagedType.LPWStr)] string? dwItem1,
+        [MarshalAs(UnmanagedType.LPWStr)] string? dwItem2);
+
     /// <summary>注册一个窗口接收 shell 变化通知。成功返回注册 ID(>0),失败返回 0。</summary>
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     public static extern uint SHChangeNotifyRegister(

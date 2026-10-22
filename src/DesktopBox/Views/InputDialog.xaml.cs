@@ -52,11 +52,25 @@ public partial class InputDialog : Window
     /// <summary>纯提示框:只有一个确定按钮。</summary>
     public static void Inform(string message)
     {
-        var d = new InputDialog { Title = $"DesktopBox v{App.Version}" };
-        d.Message.Text = message;
-        d.Input.Visibility = Visibility.Collapsed;
-        d.CancelButton.Visibility = Visibility.Collapsed;
-        d.ShowDialog();
+        if (Thread.CurrentThread.GetApartmentState() != ApartmentState.STA)
+        {
+            try
+            {
+                Application.Current?.Dispatcher?.Invoke(() => Inform(message));
+            }
+            catch { }
+            return;
+        }
+
+        try
+        {
+            var d = new InputDialog { Title = $"DesktopBox v{App.Version}" };
+            d.Message.Text = message;
+            d.Input.Visibility = Visibility.Collapsed;
+            d.CancelButton.Visibility = Visibility.Collapsed;
+            d.ShowDialog();
+        }
+        catch { }
     }
 
     /// <summary>下拉选择框:返回选中的索引,取消返回 -1。</summary>

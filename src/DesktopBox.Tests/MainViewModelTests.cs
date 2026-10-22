@@ -334,4 +334,70 @@ public class MainViewModelTests
             TargetPath = missing
         }).Should().BeTrue();
     }
+
+    [Fact]
+    public void LoadCommand_PurgesDesktopDuplicates_WhenItemAlreadyInBox()
+    {
+        var boxId = Guid.NewGuid();
+        var sharedPath = @"F:\Desktop\app.exe";
+        var config = new AppConfig
+        {
+            Boxes = new List<Box>
+            {
+                new Box
+                {
+                    Id = boxId,
+                    Name = "Test Box",
+                    Items = new List<BoxItem>
+                    {
+                        new BoxItem { Id = Guid.NewGuid(), BoxId = boxId, TargetPath = sharedPath, DisplayName = "app.exe" }
+                    }
+                }
+            },
+            DesktopItems = new List<BoxItem>
+            {
+                new BoxItem { Id = Guid.NewGuid(), BoxId = Guid.Empty, TargetPath = sharedPath, DisplayName = "app.exe duplicate" },
+                new BoxItem { Id = Guid.NewGuid(), BoxId = Guid.Empty, TargetPath = @"F:\Desktop\clean.exe", DisplayName = "clean.exe" }
+            }
+        };
+
+        var vm = NewVm();
+        _store.Setup(s => s.Load()).Returns(config);
+        vm.LoadCommand.Execute(null);
+
+        vm.Boxes[0].Items.Should().ContainSingle(i => i.TargetPath == sharedPath);
+        vm.DesktopItems.Should().ContainSingle(i => i.TargetPath == @"F:\Desktop\clean.exe");
+        vm.DesktopItems.Should().NotContain(i => i.TargetPath == sharedPath);
+    }
+
+    [Fact]
+    public void MoveItemToDesktop_RemovesFromBox_AndAddsToDesktop()
+    {
+        var vm = NewVm();
+        vm.AddBoxCommand.Execute(null);
+        var box = vm.Boxes[0];
+        var item = new BoxItem { Id = Guid.NewGuid(), BoxId = box.Id, TargetPath = @"F:\Desktop\file.txt", DisplayName = "file.txt" };
+        box.Items.Add(item);
+
+        vm.MoveItemToDesktop(item, 100, 200);
+
+        box.Items.Should().BeEmpty();
+        vm.DesktopItems.Should().ContainSingle(i => i.Id == item.Id && i.BoxId == Guid.Empty);
+    }
+
+    [Fact]
+    public void MoveItemToBox_RemovesFromDesktop_AndAddsToBox()
+    {
+        var vm = NewVm();
+        vm.AddBoxCommand.Execute(null);
+        var box = vm.Boxes[0];
+        var item = new BoxItem { Id = Guid.NewGuid(), BoxId = Guid.Empty, TargetPath = @"F:\Desktop\file.txt", DisplayName = "file.txt" };
+        vm.DesktopItems.Add(item);
+
+        vm.MoveItemToBox(item.Id, box, null);
+
+        vm.DesktopItems.Should().BeEmpty();
+        box.Items.Should().ContainSingle(i => i.Id == item.Id && i.BoxId == box.Id);
+    }
+
 }

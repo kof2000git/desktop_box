@@ -23,6 +23,15 @@ public class Box
 
     /// <summary>标签模式:非空时盒子显示为多标签页(Tabs 优先于 Items)。</summary>
     public List<BoxTab> Tabs { get; set; } = new();
+
+    /// <summary>卷帘折叠状态：true 时仅显示标题栏（类似 360 Mini Bar）。</summary>
+    public bool IsCollapsed { get; set; }
+
+    /// <summary>折叠前记录的原始高度，展开时恢复。</summary>
+    public double RestoreHeight { get; set; } = 200;
+
+    /// <summary>贴边时是否允许自动隐藏为边缘细条。</summary>
+    public bool AutoHideAtEdge { get; set; } = true;
 }
 
 /// <summary>标签盒子里的一个标签页。Name 可观察(重命名时 UI 自动刷新)。</summary>
