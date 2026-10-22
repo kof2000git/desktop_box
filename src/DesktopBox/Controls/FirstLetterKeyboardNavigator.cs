@@ -84,7 +84,14 @@ public sealed class FirstLetterKeyboardNavigator : IDisposable
         if (dispatcher.CheckAccess())
             return TryHandle(key);
 
-        return dispatcher.Invoke(() => TryHandle(key));
+        try
+        {
+            var op = dispatcher.InvokeAsync(() => TryHandle(key));
+            if (op.Task.Wait(TimeSpan.FromMilliseconds(40)))
+                return op.Task.Result;
+        }
+        catch { }
+        return false;
     }
 
     private bool TryHandle(char key)

@@ -76,4 +76,28 @@ public class BoxResizeTests
     {
         BoxResize.Apply(Origin, direction, 50, 50).Should().Be(Origin);
     }
+
+    [Theory]
+    [InlineData(DesktopBox.Models.BoxEdgeDock.Left, 0.0, 0.0)]
+    [InlineData(DesktopBox.Models.BoxEdgeDock.Left, -1920.0, -1920.0)]
+    [InlineData(DesktopBox.Models.BoxEdgeDock.Right, 1920.0, 1680.0)] // 1920 - width(240)
+    [InlineData(DesktopBox.Models.BoxEdgeDock.Top, 0.0, 0.0)]
+    public void ToModel_DockedHidden_RestoresUncollapsedCoordinates(DesktopBox.Models.BoxEdgeDock dock, double screenEdge, double expectedPos)
+    {
+        var box = new DesktopBox.ViewModels.BoxViewModel(new DesktopBox.Models.Box { Width = 240, Height = 180 })
+        {
+            X = -234, // collapsed coordinate
+            Y = -174,
+            EdgeDock = dock,
+            IsDockedHidden = true,
+            DockedScreenEdge = screenEdge
+        };
+
+        var model = box.ToModel();
+
+        if (dock == DesktopBox.Models.BoxEdgeDock.Top)
+            model.Y.Should().Be(expectedPos);
+        else
+            model.X.Should().Be(expectedPos);
+    }
 }

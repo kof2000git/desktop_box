@@ -400,4 +400,33 @@ public class MainViewModelTests
         box.Items.Should().ContainSingle(i => i.Id == item.Id && i.BoxId == box.Id);
     }
 
+    [Fact]
+    public void RemoveBox_WithItems_DoesNotThrow_AndMovesItemsToDesktop()
+    {
+        var vm = NewVm();
+        vm.AddBoxCommand.Execute(null);
+        var box = vm.Boxes[0];
+        box.Items.Add(new BoxItem { Id = Guid.NewGuid(), BoxId = box.Id, TargetPath = @"F:\Desktop\1.txt", DisplayName = "1.txt" });
+        box.Items.Add(new BoxItem { Id = Guid.NewGuid(), BoxId = box.Id, TargetPath = @"F:\Desktop\2.txt", DisplayName = "2.txt" });
+
+        var act = () => vm.RemoveBoxCommand.Execute(box);
+
+        act.Should().NotThrow();
+        vm.Boxes.Should().BeEmpty();
+        vm.DesktopItems.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public void RemoveItemAnywhere_DesktopItem_SchedulesSave()
+    {
+        var vm = NewVm();
+        var item = new BoxItem { Id = Guid.NewGuid(), BoxId = Guid.Empty, TargetPath = @"F:\Desktop\free.txt", DisplayName = "free.txt" };
+        vm.DesktopItems.Add(item);
+
+        vm.RemoveItemAnywhere(item);
+
+        vm.DesktopItems.Should().BeEmpty();
+        Thread.Sleep(500);
+        _store.Verify(s => s.Save(It.IsAny<AppConfig>()), Times.AtLeastOnce);
+    }
 }

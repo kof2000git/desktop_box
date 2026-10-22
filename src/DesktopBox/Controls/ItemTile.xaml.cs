@@ -95,6 +95,7 @@ public partial class ItemTile : UserControl
 
     private void OnTileMouseDown(object sender, MouseButtonEventArgs e)
     {
+        if (Item is null) return;
         if (e.ClickCount >= 2)
         {
             Item.IsSelected = true;
@@ -392,6 +393,7 @@ public partial class ItemTile : UserControl
 
     private void OpenItem()
     {
+        if (Item is null) return;
         if (IsLocalPathItem(Item) && !TargetExists(Item.TargetPath))
         {
             NotifyTargetUnavailable();
@@ -505,6 +507,7 @@ public partial class ItemTile : UserControl
 
     private void ShowFallbackMenu()
     {
+        if (Item is null) return;
         var menu = BuildContextMenu();
         menu.PlacementTarget = this;
         menu.Placement = PlacementMode.Bottom;
@@ -534,13 +537,15 @@ public partial class ItemTile : UserControl
 
     private void NotifyTargetUnavailable()
     {
+        if (Item is null) return;
         InputDialog.Inform(string.Format(Localizer["dialog.targetGone"], Item.DisplayName));
     }
 
     private ContextMenu BuildContextMenu()
     {
-        var item = Item!;
+        var item = Item;
         var menu = new ContextMenu();
+        if (item is null) return menu;
 
         if (item.Type != ItemType.SystemIcon && item.Type != ItemType.Url
             && !item.TargetPath.StartsWith("::"))
@@ -595,6 +600,7 @@ public partial class ItemTile : UserControl
     /// <summary>Shell 动词 → 显示名:先查本地化 verb.&lt;name&gt;,找不到则首字母大写原样显示。</summary>
     private string VerbDisplayName(string verb)
     {
+        if (string.IsNullOrEmpty(verb)) return verb;
         var key = "verb." + verb.ToLowerInvariant();
         var localized = Localizer[key];
         if (!ReferenceEquals(localized, key) && localized != key) return localized;
@@ -603,6 +609,7 @@ public partial class ItemTile : UserControl
 
     private void OpenLocation()
     {
+        if (Item is null) return;
         try
         {
             var original = Item.TargetPath;
@@ -620,6 +627,7 @@ public partial class ItemTile : UserControl
     /// <summary>从盒子移除当前磁贴(不删文件本体)。</summary>
     private void RemoveFromBox()
     {
+        if (Item is null) return;
         var vm = App.Services.GetRequiredService<ViewModels.MainViewModel>();
         vm.RemoveItemAnywhere(Item);
     }

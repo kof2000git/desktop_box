@@ -1607,7 +1607,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             cfg.Settings.GlobalViewMode = GlobalViewMode;
             int order = 0;
             // 快照:避免后台线程枚举时集合被 UI 线程修改
-            foreach (var b in Boxes)
+            foreach (var b in Boxes.ToList())
             {
                 var m = b.ToModel();
                 m.Order = order++;

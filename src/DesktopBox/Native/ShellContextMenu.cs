@@ -2,6 +2,7 @@ using System;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Interop;
+using System.Windows.Threading;
 
 namespace DesktopBox.Native;
 
@@ -36,15 +37,34 @@ public static class ShellContextMenu
         // Dispatcher/消息状态。主线程下 COM 菜单自绘回调会触发 CSE(AV)直接崩进程;独立线程有
         // 自己的 HwndSource + 消息循环,不继承主窗口异常态,从而规避 AV。
         Exception? caught = null;
-        var t = new Thread(() =>
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher is not null && !dispatcher.HasShutdownStarted && dispatcher.CheckAccess())
         {
-            try { ShowCore(path, screen, removeFromBox); }
-            catch (Exception ex) { caught = ex; }
-        });
-        t.IsBackground = true;
-        t.SetApartmentState(ApartmentState.STA);
-        t.Start();
-        t.Join();   // 主线程等菜单关闭(菜单 modal 期间在前台,主线程冻结可接受)
+            var frame = new DispatcherFrame();
+            var t = new Thread(() =>
+            {
+                try { ShowCore(path, screen, removeFromBox); }
+                catch (Exception ex) { caught = ex; }
+                finally { frame.Continue = false; }
+            });
+            t.IsBackground = true;
+            t.SetApartmentState(ApartmentState.STA);
+            t.Start();
+            Dispatcher.PushFrame(frame);
+        }
+        else
+        {
+            var t = new Thread(() =>
+            {
+                try { ShowCore(path, screen, removeFromBox); }
+                catch (Exception ex) { caught = ex; }
+            });
+            t.IsBackground = true;
+            t.SetApartmentState(ApartmentState.STA);
+            t.Start();
+            t.Join();
+        }
+
         if (caught is not null)
             try { App.LogError(caught, "ShellContextMenu.Show(threaded)"); } catch { }
     }
@@ -91,7 +111,15 @@ public static class ShellContextMenu
                         screen.X, screen.Y, hook.Hwnd, IntPtr.Zero);
 
                     if (cmd == 0) return;             // 用户未选择(取消)
-                    if (cmd == ID_CMD_REMOVE) { removeFromBox?.Invoke(); return; }
+                    if (cmd == ID_CMD_REMOVE)
+                    {
+                        var app = System.Windows.Application.Current;
+                        if (app?.Dispatcher is not null && !app.Dispatcher.HasShutdownStarted)
+                            app.Dispatcher.BeginInvoke(new Action(() => removeFromBox?.Invoke()));
+                        else
+                            removeFromBox?.Invoke();
+                        return;
+                    }
                     if (cmd < CMD_FIRST) return;      // 非法 id,忽略
 
                     var verb = (IntPtr)(cmd - CMD_FIRST);
@@ -109,7 +137,10 @@ public static class ShellContextMenu
             }
             finally { Shell32.ILFree(pidl); }
         }
-        catch { /* 菜单失败不应崩溃,静默忽略 */ }
+        catch (Exception ex)
+        {
+            try { App.LogError(ex, "ShellContextMenu.ShowCore"); } catch { }
+        }
         finally
         {
             // 不要 ILFree(childPidl)! SHBindToParent 返回的 ppidlLast 是 pidl 的内部指针(MSDN 明确
