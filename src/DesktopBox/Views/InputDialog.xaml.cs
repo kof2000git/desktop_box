@@ -52,6 +52,9 @@ public partial class InputDialog : Window
     /// <summary>纯提示框:只有一个确定按钮。</summary>
     public static void Inform(string message)
     {
+        if (Application.Current is null)
+            return;
+
         if (Thread.CurrentThread.GetApartmentState() != ApartmentState.STA)
         {
             try

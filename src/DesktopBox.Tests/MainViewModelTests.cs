@@ -420,13 +420,14 @@ public class MainViewModelTests
     public void RemoveItemAnywhere_DesktopItem_SchedulesSave()
     {
         var vm = NewVm();
+        var saved = 0;
+        _store.Setup(s => s.Save(It.IsAny<AppConfig>())).Callback(() => Interlocked.Increment(ref saved));
         var item = new BoxItem { Id = Guid.NewGuid(), BoxId = Guid.Empty, TargetPath = @"F:\Desktop\free.txt", DisplayName = "free.txt" };
         vm.DesktopItems.Add(item);
 
         vm.RemoveItemAnywhere(item);
 
         vm.DesktopItems.Should().BeEmpty();
-        Thread.Sleep(500);
-        _store.Verify(s => s.Save(It.IsAny<AppConfig>()), Times.AtLeastOnce);
+        SpinWait.SpinUntil(() => Volatile.Read(ref saved) >= 1, TimeSpan.FromSeconds(3)).Should().BeTrue();
     }
 }

@@ -26,10 +26,10 @@ jobs:
       - name: Test
         shell: pwsh
         run: |
-          dotnet test DesktopBox.sln -c Release --nologo
+          dotnet test DesktopBox.sln -c Release --nologo --logger "console;verbosity=normal"
           if ($LASTEXITCODE -ne 0) {
             Write-Host "Test failed once, retrying (CI runners are occasionally slow)..."
-            dotnet test DesktopBox.sln -c Release --nologo
+            dotnet test DesktopBox.sln -c Release --nologo --logger "console;verbosity=normal"
           }
 
       # 自包含单文件发布:与 release.ps1 保持一致。

@@ -195,7 +195,8 @@ public class IconExtractorService : IIconExtractorService
 
             try
             {
-                var pngBytes = StaTaskRunner.RunSync(() => ExtractSystemIconBytesCore(clsidPath));
+                var pngBytes = TryExtractClsidDefaultIconBytes(clsidPath)
+                    ?? StaTaskRunner.RunSync(() => ExtractSystemIconBytesCore(clsidPath));
                 if (pngBytes is null || pngBytes.Length == 0)
                     return File.Exists(png) ? png : null;
 
@@ -316,8 +317,58 @@ public class IconExtractorService : IIconExtractorService
 
     private static bool TryExtractIconResourceToPng(string iconFile, int iconIndex, string targetPng)
     {
-        if (string.IsNullOrWhiteSpace(iconFile) || !File.Exists(iconFile))
+        var bytes = TryExtractIconResourceBytes(iconFile, iconIndex);
+        if (bytes is null || bytes.Length == 0)
             return false;
+
+        try
+        {
+            WriteAllBytesAtomic(targetPng, bytes);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static byte[]? TryExtractClsidDefaultIconBytes(string clsidPath)
+    {
+        var clsid = clsidPath.StartsWith("::", StringComparison.Ordinal) ? clsidPath[2..].Trim() : clsidPath.Trim();
+        if (!clsid.StartsWith("{", StringComparison.Ordinal) || !clsid.EndsWith("}", StringComparison.Ordinal))
+            return null;
+
+        try
+        {
+            using var hkcu = Registry.CurrentUser.OpenSubKey($@"Software\Microsoft\Windows\CurrentVersion\Explorer\CLSID\{clsid}\DefaultIcon");
+            var raw = hkcu?.GetValue(null) as string;
+            if (TryParseIconLocation(raw, out var file, out var index))
+            {
+                var bytes = TryExtractIconResourceBytes(file, index);
+                if (bytes is { Length: > 0 }) return bytes;
+            }
+        }
+        catch { }
+
+        try
+        {
+            using var hklm = Registry.LocalMachine.OpenSubKey($@"SOFTWARE\Classes\CLSID\{clsid}\DefaultIcon");
+            var raw = hklm?.GetValue(null) as string;
+            if (TryParseIconLocation(raw, out var file, out var index))
+            {
+                var bytes = TryExtractIconResourceBytes(file, index);
+                if (bytes is { Length: > 0 }) return bytes;
+            }
+        }
+        catch { }
+
+        return null;
+    }
+
+    private static byte[]? TryExtractIconResourceBytes(string iconFile, int iconIndex)
+    {
+        if (string.IsNullOrWhiteSpace(iconFile) || !File.Exists(iconFile))
+            return null;
 
         IntPtr large = IntPtr.Zero;
         IntPtr small = IntPtr.Zero;
@@ -335,18 +386,17 @@ public class IconExtractorService : IIconExtractorService
             }
 
             if (hIcon == IntPtr.Zero)
-                return false;
+                return null;
 
             using var icon = Icon.FromHandle(hIcon);
             using var bmp = icon.ToBitmap();
             using var ms = new MemoryStream();
             bmp.Save(ms, ImageFormat.Png);
-            WriteAllBytesAtomic(targetPng, ms.ToArray());
-            return true;
+            return ms.ToArray();
         }
         catch
         {
-            return false;
+            return null;
         }
         finally
         {
