@@ -23,6 +23,13 @@ public partial class BoxViewModel : ObservableObject
     [ObservableProperty] private double _height;
     [ObservableProperty] private string? _accentColor;
 
+    /// <summary>卷帘折叠态的标准逻辑高度（DIP，96 DPI 基准），确保标题文字、按钮与圆角边框完整显示不被裁剪。</summary>
+    public const double CollapsedDipHeight = 46;
+
+    /// <summary>按当前显示器纵向 DPI 缩放比换算折叠态所需的物理像素高度。</summary>
+    public static double GetCollapsedPixelHeight(double dpiScaleY = 1.0) =>
+        Math.Ceiling(CollapsedDipHeight * (dpiScaleY > 0 ? dpiScaleY : 1.0));
+
     /// <summary>卷帘折叠状态：true 时仅显示标题栏（类似 360 Mini Bar）。</summary>
     [ObservableProperty] private bool _isCollapsed;
     /// <summary>折叠前记录的原始高度，展开时恢复。</summary>
@@ -124,11 +131,13 @@ public partial class BoxViewModel : ObservableObject
         _accentColor = model.AccentColor;
         _viewMode = model.ViewMode;
         _isCollapsed = model.IsCollapsed;
-        _restoreHeight = model.RestoreHeight > 50 ? model.RestoreHeight : (model.Height > 50 ? model.Height : 200);
+        _restoreHeight = model.RestoreHeight >= Controls.BoxResize.MinHeight
+            ? model.RestoreHeight
+            : (model.Height >= Controls.BoxResize.MinHeight ? model.Height : 200);
         _autoHideAtEdge = model.AutoHideAtEdge;
         if (_isCollapsed)
         {
-            _height = 36;
+            _height = CollapsedDipHeight;
         }
 
         foreach (var i in model.Items) Items.Add(i);
@@ -169,18 +178,19 @@ public partial class BoxViewModel : ObservableObject
     }
 
     /// <summary>切换卷帘折叠状态（折叠至仅剩标题栏，或展开回原高度）。</summary>
-    public void ToggleCollapse()
+    public void ToggleCollapse(double dpiScaleY = 1.0)
     {
         if (IsCollapsed)
         {
             IsCollapsed = false;
-            Height = Math.Max(120, RestoreHeight);
+            Height = Math.Max(Controls.BoxResize.MinHeight, RestoreHeight);
         }
         else
         {
-            RestoreHeight = Height > 50 ? Height : RestoreHeight;
+            if (Height >= Controls.BoxResize.MinHeight)
+                RestoreHeight = Height;
             IsCollapsed = true;
-            Height = 36;
+            Height = GetCollapsedPixelHeight(dpiScaleY);
         }
     }
 
@@ -293,7 +303,7 @@ public partial class BoxViewModel : ObservableObject
             X = saveX,
             Y = saveY,
             Width = Width,
-            Height = IsCollapsed ? (RestoreHeight > 50 ? RestoreHeight : Height) : Height,
+            Height = IsCollapsed ? (RestoreHeight >= Controls.BoxResize.MinHeight ? RestoreHeight : 200) : Height,
             AccentColor = AccentColor,
             ViewMode = ViewMode,
             Items = new(Items),

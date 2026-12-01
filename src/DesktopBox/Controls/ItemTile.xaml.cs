@@ -59,6 +59,7 @@ public partial class ItemTile : UserControl
     }
 
     private BoxItem? _subscribedItem;
+    private Guid _healedItemId;
 
     private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
@@ -175,25 +176,29 @@ public partial class ItemTile : UserControl
         bool droppedOnDesktop = false;
         if (!dragCancelled)
         {
-            if (desktopDrop?.DroppedOnDesktop == true || dragVisual.Dropped)
+            bool overlayDropped = desktopDrop?.DroppedOnDesktop == true;
+            bool droppedInsideBox = false;
+            bool targetIsDesktop = false;
+
+            if (!overlayDropped && Native.User32.GetCursorPos(out var endPt))
             {
-                droppedOnDesktop = true;
-            }
-            else if (Native.User32.GetCursorPos(out var endPt))
-            {
-                bool droppedInsideBox = vm.Boxes.Any(b =>
+                droppedInsideBox = vm.Boxes.Any(b =>
                     endPt.X >= b.X && endPt.X <= b.X + b.Width &&
                     endPt.Y >= b.Y && endPt.Y <= b.Y + b.Height);
 
                 if (!droppedInsideBox)
                 {
                     var targetHwnd = Native.User32.WindowFromPoint(endPt.X, endPt.Y);
-                    if (Native.User32.IsDesktopWindow(targetHwnd) || result != DragDropEffects.None)
-                    {
-                        droppedOnDesktop = true;
-                    }
+                    targetIsDesktop = Native.User32.IsDesktopWindow(targetHwnd);
                 }
             }
+
+            droppedOnDesktop = ShouldMoveDraggedItemToDesktop(
+                dragCancelled,
+                overlayDropped,
+                result,
+                droppedInsideBox,
+                targetIsDesktop);
         }
 
         if (droppedOnDesktop && ReferenceEquals(Item, item))
@@ -206,7 +211,31 @@ public partial class ItemTile : UserControl
                 vm.MoveItemsToDesktop(itemsToMove.Select(i => i.Id), endPt.X, endPt.Y);
             }
         }
+        else if (!dragCancelled && result.HasFlag(DragDropEffects.Move) && IsLocalPathItem(item) && !TargetExists(item.TargetPath))
+        {
+            // 仅当外部资源管理器真正执行了跨目录剪切/移动且原路径文件已不存在时，才清理盒子引用；
+            // 拖拽发送给微信/QQ/浏览器上传等场景原文件仍在原处，条目保留在标签内不消失。
+            _ = RefreshAfterDeleteAsync(item);
+        }
         e.Handled = true;
+    }
+
+    /// <summary>
+    /// 判定从盒子拖出的条目是否真正落在了系统桌面上：
+    /// 若外部应用(如微信/浏览器/编辑器)接收了拖放(dragResult != None 且非桌面覆盖层触发)，
+    /// 说明只是发送/复制/打开文件，绝不能把条目从原盒子/标签中移走。
+    /// </summary>
+    internal static bool ShouldMoveDraggedItemToDesktop(
+        bool dragCancelled,
+        bool overlayDroppedOnDesktop,
+        DragDropEffects dragResult,
+        bool droppedInsideBox,
+        bool targetIsDesktopWindow)
+    {
+        if (dragCancelled) return false;
+        if (overlayDroppedOnDesktop) return true;
+        if (dragResult != DragDropEffects.None) return false;
+        return !droppedInsideBox && targetIsDesktopWindow;
     }
 
     private void OnTileMouseUp(object sender, MouseButtonEventArgs e)
@@ -242,6 +271,11 @@ public partial class ItemTile : UserControl
             Img.Source = null;
             Img.Visibility = Visibility.Collapsed;
             Fallback.Visibility = Visibility.Visible;
+            if (item.Type != ItemType.Url && !string.IsNullOrWhiteSpace(item.TargetPath) && _healedItemId != item.Id)
+            {
+                _healedItemId = item.Id;
+                try { App.Services?.GetService<ViewModels.MainViewModel>()?.HealMissingIcon(item); } catch { }
+            }
         }
     }
 
@@ -462,6 +496,7 @@ public partial class ItemTile : UserControl
                             return;
                         case ShellMenuRunStatus.TargetDeleted:
                             await RefreshAfterDeleteAsync(item);
+                            App.Services?.GetService<ViewModels.MainViewModel>()?.ScheduleDelayedSystemIconRefresh();
                             return;
                         case ShellMenuRunStatus.Crashed or ShellMenuRunStatus.TimedOut:
                             App.LogError(
@@ -477,6 +512,8 @@ public partial class ItemTile : UserControl
                             InputDialog.Inform(Localizer["dialog.shellMenuFailed"]);
                             return;
                         case ShellMenuRunStatus.Completed:
+                            if (item.Type == ItemType.SystemIcon || item.TargetPath.StartsWith("::", StringComparison.Ordinal))
+                                App.Services?.GetService<ViewModels.MainViewModel>()?.ScheduleDelayedSystemIconRefresh();
                             break;
                     }
                 }

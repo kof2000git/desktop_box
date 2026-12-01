@@ -21,4 +21,7 @@ public class AppSettings
 
     /// <summary>外部删除或重命名桌面文件时是否实时同步抽屉条目。默认 true。</summary>
     public bool RealtimeSyncDesktop { get; set; } = true;
+
+    /// <summary>盒子贴近屏幕边缘时是否自动隐藏（也可在单个盒子标题栏图钉/右键菜单单独开关）。默认 true。</summary>
+    public bool AutoHideAtEdge { get; set; } = true;
 }

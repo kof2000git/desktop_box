@@ -51,6 +51,7 @@
     <!-- Edge hide and roll-up -->
     <s:String x:Key="box.menu.collapse">Roll up / Mini bar</s:String>
     <s:String x:Key="box.menu.autoHide">Auto-hide at screen edge</s:String>
+    <s:String x:Key="tip.autoHide">Pin box: lit = stay visible at edge, dim = auto-hide at edge</s:String>
     <s:String x:Key="tip.collapse">Fold/Unfold box</s:String>
     <s:String x:Key="tip.toggleIcons">Show/Hide Desktop Icons</s:String>
     <s:String x:Key="tip.newTab">New Tab</s:String>
@@ -60,6 +61,7 @@
     <s:String x:Key="settings.autoStart">Start with Windows</s:String>
     <s:String x:Key="settings.multiBoxOrganize">Organize desktop into separate category boxes (360 style)</s:String>
     <s:String x:Key="settings.doubleClickDesktopToggle">Double-click empty desktop to hide/show all boxes</s:String>
+    <s:String x:Key="settings.autoHideAtEdge">Auto-hide boxes when docked at screen edge (can also pin per box)</s:String>
     <s:String x:Key="settings.autoRouteNewFiles">Auto-categorize new/downloaded files into drawer</s:String>
     <s:String x:Key="settings.realtimeSyncDesktop">Real-time sync of external file changes (rename/delete)</s:String>
     <s:String x:Key="settings.followTheme">Follow System Theme</s:String>

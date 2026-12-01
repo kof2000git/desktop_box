@@ -43,19 +43,67 @@ public partial class BoxControl : UserControl
         {
             try { WpfUiAnimationGuard.UnfreezeSubtree(this); } catch { }
             UpdateEdgeDockState();
+            if (Vm is { AutoHideAtEdge: true, IsDockedHidden: false } && Vm.EdgeDock != BoxEdgeDock.None && !IsMouseOver)
+                StartSlideDelayTimer();
+        };
+        Unloaded += (_, _) =>
+        {
+            CancelSlideDelayTimer();
+            _slideTimer?.Stop();
+            _slideTimer = null;
+            if (_subscribedVm is not null)
+            {
+                _subscribedVm.ViewModeChanged -= OnViewModeChanged;
+                _subscribedVm.PropertyChanged -= OnVmPropertyChanged;
+                _subscribedVm = null;
+            }
         };
         DataContextChanged += (_, _) =>
         {
             if (_subscribedVm is not null)
+            {
                 _subscribedVm.ViewModeChanged -= OnViewModeChanged;
+                _subscribedVm.PropertyChanged -= OnVmPropertyChanged;
+            }
 
             _subscribedVm = Vm;
             if (_subscribedVm is not null)
             {
                 _subscribedVm.ViewModeChanged += OnViewModeChanged;
+                _subscribedVm.PropertyChanged += OnVmPropertyChanged;
                 UpdateEdgeDockState();
             }
         };
+    }
+
+    private void OnVmPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(BoxViewModel.AutoHideAtEdge))
+        {
+            ApplyAutoHidePreference();
+        }
+    }
+
+    private void ApplyAutoHidePreference()
+    {
+        if (Vm is null) return;
+        if (!Vm.AutoHideAtEdge)
+        {
+            CancelSlideDelayTimer();
+            if (Vm.IsDockedHidden)
+            {
+                SlideOpen();
+            }
+            Vm.EdgeDock = BoxEdgeDock.None;
+        }
+        else
+        {
+            UpdateEdgeDockState();
+            if (Vm.EdgeDock != BoxEdgeDock.None && !IsMouseOver && !_isDragging && !ItemDragDrop.IsDragging)
+            {
+                StartSlideDelayTimer();
+            }
+        }
     }
 
     private BoxViewModel? Vm => DataContext as BoxViewModel;
@@ -207,6 +255,12 @@ public partial class BoxControl : UserControl
     {
         if (Vm is null) return;
         if (Vm.IsDockedHidden) return;
+        if (!Vm.AutoHideAtEdge)
+        {
+            Vm.EdgeDock = BoxEdgeDock.None;
+            Vm.IsDockedHidden = false;
+            return;
+        }
         var screens = SystemParametersHelper.AllScreens;
         var boxRect = new Rect(Vm.X, Vm.Y, Vm.Width, Vm.Height);
         var screen = screens.FirstOrDefault(s => s.IntersectsWith(boxRect));
@@ -288,7 +342,7 @@ public partial class BoxControl : UserControl
         {
             if (Vm is not null)
             {
-                Vm.ToggleCollapse();
+                Vm.ToggleCollapse(GetDpiScale().Y);
                 MainVm.ScheduleSave();
             }
             e.Handled = true;
@@ -341,6 +395,8 @@ public partial class BoxControl : UserControl
         _isDragging = false;
         Mouse.Capture(null);
         UpdateEdgeDockState();
+        if (Vm is { AutoHideAtEdge: true, IsDockedHidden: false } && Vm.EdgeDock != BoxEdgeDock.None && !IsMouseOver)
+            StartSlideDelayTimer();
         MainVm.ScheduleSave();
     }
 
@@ -687,7 +743,7 @@ public partial class BoxControl : UserControl
     private void OnToggleCollapse(object sender, RoutedEventArgs e)
     {
         if (Vm is null) return;
-        Vm.ToggleCollapse();
+        Vm.ToggleCollapse(GetDpiScale().Y);
         MainVm.ScheduleSave();
     }
 
@@ -695,10 +751,7 @@ public partial class BoxControl : UserControl
     {
         if (Vm is null) return;
         Vm.AutoHideAtEdge = !Vm.AutoHideAtEdge;
-        if (!Vm.AutoHideAtEdge && Vm.IsDockedHidden)
-        {
-            SlideOpen();
-        }
+        ApplyAutoHidePreference();
         MainVm.ScheduleSave();
     }
 

@@ -130,22 +130,7 @@ public sealed class DragVisualWindow : Window
         stack.Children.Add(textStack);
         border.Child = stack;
         Content = border;
-
-        AllowDrop = true;
-        DragOver += (s, e) =>
-        {
-            e.Effects = DragDropEffects.Move | DragDropEffects.Copy;
-            e.Handled = true;
-        };
-        Drop += (s, e) =>
-        {
-            Dropped = true;
-            e.Effects = DragDropEffects.Move;
-            e.Handled = true;
-        };
     }
-
-    public bool Dropped { get; private set; }
 
     private IntPtr _hwnd = IntPtr.Zero;
 

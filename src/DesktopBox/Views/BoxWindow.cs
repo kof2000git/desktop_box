@@ -70,6 +70,7 @@ public sealed class BoxWindow : IDisposable
     private uint _pendingExtraFlags;
     private int _lastX = int.MinValue, _lastY = int.MinValue, _lastW, _lastH;
     private double _lastContentW, _lastContentH;
+    private bool _syncingCollapsedHeight;
 
     /// <summary>诊断快照：HWND/可见性/实际矩形/父窗口/模型坐标，用于定位"盒子不可见"。</summary>
     public string Describe()
@@ -103,6 +104,18 @@ public sealed class BoxWindow : IDisposable
                 Native.User32.SetParent(_handle, parent);
             }
 
+            if (Box.IsCollapsed)
+            {
+                var scale = GetDpiScale();
+                var collapsedPx = BoxViewModel.GetCollapsedPixelHeight(scale.Y);
+                if (Math.Abs(Box.Height - collapsedPx) > 0.5)
+                {
+                    _syncingCollapsedHeight = true;
+                    try { Box.Height = collapsedPx; }
+                    finally { _syncingCollapsedHeight = false; }
+                }
+            }
+
             var clientPosition = Native.User32.ScreenPointToClient(parent, Box.X, Box.Y);
             Native.User32.SetWindowPos(
                 _handle,
@@ -130,10 +143,10 @@ public sealed class BoxWindow : IDisposable
 
     private void OnBoxPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (_disposed || _source.IsDisposed)
+        if (_disposed || _source.IsDisposed || _syncingCollapsedHeight)
             return;
 
-        if (e.PropertyName is nameof(BoxViewModel.X) or nameof(BoxViewModel.Y) or nameof(BoxViewModel.Width) or nameof(BoxViewModel.Height))
+        if (e.PropertyName is nameof(BoxViewModel.X) or nameof(BoxViewModel.Y) or nameof(BoxViewModel.Width) or nameof(BoxViewModel.Height) or nameof(BoxViewModel.IsCollapsed))
             MoveResize(Native.User32.HWND_TOP);
         else if (e.PropertyName == nameof(BoxViewModel.Header))
             Native.User32.SetWindowText(_handle, Box.Header);
@@ -178,6 +191,15 @@ public sealed class BoxWindow : IDisposable
         _lastMoveResizeUtc = now;
 
         var scale = GetDpiScale();
+        double effectiveHeight = Box.IsCollapsed
+            ? BoxViewModel.GetCollapsedPixelHeight(scale.Y)
+            : Box.Height;
+        if (Box.IsCollapsed && Math.Abs(Box.Height - effectiveHeight) > 0.5)
+        {
+            _syncingCollapsedHeight = true;
+            try { Box.Height = effectiveHeight; }
+            finally { _syncingCollapsedHeight = false; }
+        }
         var contentW = Math.Max(1, Box.Width / scale.X);
         var contentH = Math.Max(1, Box.Height / scale.Y);
         if (contentW != _lastContentW || contentH != _lastContentH)

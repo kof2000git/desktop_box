@@ -54,26 +54,39 @@
             </Grid.RowDefinitions>
 
             <!-- 标题栏:鼠标按下可拖动整个盒子 -->
-            <Border Grid.Row="0"
-                    BorderThickness="0,0,0,1"
+            <Border x:Name="HeaderBorder"
+                    Grid.Row="0"
                     BorderBrush="#14FFFFFF"
-                    Padding="14,9"
                     MouseLeftButtonDown="OnHeaderDown"
                     MouseMove="OnHeaderMove"
                     MouseLeftButtonUp="OnHeaderUp">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="BorderThickness" Value="0,0,0,1"/>
+                        <Setter Property="Padding" Value="14,9"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsCollapsed}" Value="True">
+                                <Setter Property="Grid.RowSpan" Value="3"/>
+                                <Setter Property="BorderThickness" Value="0"/>
+                                <Setter Property="Padding" Value="14,0"/>
+                                <Setter Property="VerticalAlignment" Value="Stretch"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
                 <Border.Background>
                     <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
                         <GradientStop Color="#22FFFFFF" Offset="0.0"/>
                         <GradientStop Color="#08FFFFFF" Offset="1.0"/>
                     </LinearGradientBrush>
                 </Border.Background>
-                <Grid>
+                <Grid VerticalAlignment="Center">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
-                    <Rectangle Grid.Column="0" Width="10" Height="10" RadiusX="2" RadiusY="2" Fill="#4FC3F7" Margin="0,0,8,0"/>
+                    <Rectangle Grid.Column="0" Width="10" Height="10" RadiusX="2" RadiusY="2" Fill="#4FC3F7" VerticalAlignment="Center" Margin="0,0,8,0"/>
                     <TextBlock Grid.Column="1"
                                Text="{Binding Header}"
                                FontWeight="SemiBold"
@@ -81,12 +94,40 @@
                                Foreground="White"
                                VerticalAlignment="Center"
                                TextTrimming="CharacterEllipsis"/>
-                    <!-- 显示/隐藏桌面图标快捷按钮:眼睛图标,显示=亮色实心,隐藏=暗色空心 -->
-                    <StackPanel Grid.Column="2" Orientation="Horizontal">
+                    <!-- 标题栏右侧快捷按钮:图钉(贴边不隐藏/自动隐藏) + 卷帘折叠 + 显隐桌面图标 -->
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="PinBtn"
+                                Click="OnToggleAutoHide"
+                                ToolTip="{DynamicResource tip.autoHide}"
+                                Width="24" Height="24" Margin="2,0,0,0" Padding="0"
+                                Background="Transparent"
+                                BorderBrush="#66FFFFFF"
+                                Cursor="Hand">
+                            <Path Width="13" Height="13" Stretch="Uniform"
+                                  HorizontalAlignment="Center" VerticalAlignment="Center"
+                                  StrokeThickness="1.6">
+                                <Path.Style>
+                                    <Style TargetType="Path">
+                                        <!-- AutoHideAtEdge=True (默认贴边自动隐藏): 暗色空心斜置图钉 -->
+                                        <Setter Property="Stroke" Value="#99FFFFFF"/>
+                                        <Setter Property="Fill" Value="Transparent"/>
+                                        <Setter Property="Data" Value="M16,12V4H17V2H7V4H8V12L6,14V16H11.2V22H12.8V16H18V14L16,12Z M3,3L21,21"/>
+                                        <Style.Triggers>
+                                            <!-- AutoHideAtEdge=False (已固定贴边不隐藏): 亮蓝实心图钉 -->
+                                            <DataTrigger Binding="{Binding AutoHideAtEdge}" Value="False">
+                                                <Setter Property="Stroke" Value="#4FC3F7"/>
+                                                <Setter Property="Fill" Value="#4FC3F7"/>
+                                                <Setter Property="Data" Value="M16,12V4H17V2H7V4H8V12L6,14V16H11.2V22H12.8V16H18V14L16,12Z"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Path.Style>
+                            </Path>
+                        </Button>
                         <Button x:Name="CollapseBtn"
                                 Click="OnToggleCollapse"
                                 ToolTip="{DynamicResource tip.collapse}"
-                                Width="24" Height="24" Margin="2,0,0,0" Padding="0"
+                                Width="24" Height="24" Margin="5,0,0,0" Padding="0"
                                 Background="Transparent"
                                 BorderBrush="#66FFFFFF"
                                 Cursor="Hand">
@@ -397,7 +438,7 @@
                         <Line X1="14" Y1="9" X2="9" Y2="14" Stroke="#CCFFFFFF" StrokeThickness="1"/>
                     </Canvas>
                 </Border>
-                <Thumb Tag="N"  HorizontalAlignment="Stretch" VerticalAlignment="Top"    Height="10" Margin="0,0,44,0" Cursor="SizeNS"   IsHitTestVisible="True" DragStarted="OnResizeStarted" DragDelta="OnResize" DragCompleted="OnResizeCompleted"/>
+                <Thumb Tag="N"  HorizontalAlignment="Stretch" VerticalAlignment="Top"    Height="10" Margin="24,0,98,0" Cursor="SizeNS"   IsHitTestVisible="True" DragStarted="OnResizeStarted" DragDelta="OnResize" DragCompleted="OnResizeCompleted"/>
                 <Thumb Tag="S"  HorizontalAlignment="Stretch" VerticalAlignment="Bottom" Height="18" Margin="12,0,12,4" Cursor="SizeNS"   IsHitTestVisible="True" DragStarted="OnResizeStarted" DragDelta="OnResize" DragCompleted="OnResizeCompleted"/>
                 <Thumb Tag="W"  VerticalAlignment="Stretch"   HorizontalAlignment="Left"  Width="10" Cursor="SizeWE"   IsHitTestVisible="True" DragStarted="OnResizeStarted" DragDelta="OnResize" DragCompleted="OnResizeCompleted"/>
                 <Thumb Tag="E"  VerticalAlignment="Stretch"   HorizontalAlignment="Right" Width="18" Margin="0,36,4,12" Cursor="SizeWE"   IsHitTestVisible="True" DragStarted="OnResizeStarted" DragDelta="OnResize" DragCompleted="OnResizeCompleted"/>

@@ -2,16 +2,21 @@ using System;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using DesktopBox.Models;
 using DesktopBox.Native;
+using Microsoft.Win32;
 
 namespace DesktopBox.Services;
 
 public class IconExtractorService : IIconExtractorService
 {
+    private const string RecycleBinClsid = "::{645FF040-5081-101B-9F08-00AA002F954E}";
+    private const string RecycleBinRegistrySubKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\CLSID\{645FF040-5081-101B-9F08-00AA002F954E}\DefaultIcon";
+    private const string RecycleBinClassesSubKey = @"SOFTWARE\Classes\CLSID\{645FF040-5081-101B-9F08-00AA002F954E}\DefaultIcon";
     private static readonly string CacheDir = AppPaths.IconCacheDir;
     private static readonly object SystemIconCacheGate = new();
     private static bool _cacheDirEnsured;
@@ -171,61 +176,206 @@ public class IconExtractorService : IIconExtractorService
     {
         lock (SystemIconCacheGate)
         {
+            // 回收站具有动态空/满两种状态：直接通过 SHQueryRecycleBin 实时探测真实条目数与字节数，
+            // 分别映射到独立的 empty / full 确定性缓存文件。避免：
+            // 1) Explorer DefaultIcon 注册表异步更新滞后导致清空后仍拿到“满”图标；
+            // 2) 启动时命中历史缓存导致空/满图标停留在上一次会话状态；
+            // 3) 多个盒子/标签共享系统图标时互删缓存文件导致退化为文字占位符。
+            if (string.Equals(clsidPath, RecycleBinClsid, StringComparison.OrdinalIgnoreCase))
+            {
+                return ExtractRecycleBinIcon(forceRefresh);
+            }
+
             var key = StableKey("sys|" + clsidPath);
             var png = Path.Combine(CacheDir, key + ".png");
-            // 系统图标(回收站空/满、此电脑盘符)的状态会变化,但缓存 key 不含时间戳,
-            // 默认命中缓存即返回旧图。forceRefresh=true 时删旧缓存强制重新提取当前状态。
             if (!forceRefresh && File.Exists(png))
             {
-                DeleteSystemIconCacheFiles(key, keepPath: png);
                 return png;
             }
 
-            // forceRefresh 路径:重新提取后用带时间戳的文件名返回,确保 IconCachePath 值变化——
-            // 否则 png 文件内容变了但路径不变,WPF Image 会复用缓存的 BitmapImage 不重绘(回收站图标不更新)。
-            var target = forceRefresh
-                ? Path.Combine(CacheDir, key + "_" + DateTime.UtcNow.Ticks + ".png")
-                : png;
-
-            if (forceRefresh) DeleteSystemIconCacheFiles(key, keepPath: null);
-
-            // SHGetImageList 返回系统图像列表的 COM 接口,必须在 STA 单元调用。
-            // 本方法由 Task.Run 线程池调用,线程池是 MTA 且无法用 CoInitializeEx(STA) 重初始化
-            // (RPC_E_CHANGED_MODE),MTA 下 SHGetImageList 直接返回 E_NOINTERFACE → 图标提取全失败。
-            // 解决:起一个专用 STA 线程跑提取,阻塞等待结果(CLR 会自动为它初始化 STA)。
             try
             {
-                var extracted = StaTaskRunner.RunSync(() => ExtractSystemIconCore(clsidPath, target));
-                if (!string.IsNullOrEmpty(extracted))
-                    DeleteSystemIconCacheFiles(key, keepPath: extracted);
-                return extracted;
+                var pngBytes = StaTaskRunner.RunSync(() => ExtractSystemIconBytesCore(clsidPath));
+                if (pngBytes is null || pngBytes.Length == 0)
+                    return File.Exists(png) ? png : null;
+
+                if (File.Exists(png))
+                {
+                    try
+                    {
+                        var existingBytes = File.ReadAllBytes(png);
+                        if (existingBytes.AsSpan().SequenceEqual(pngBytes))
+                            return png;
+                    }
+                    catch { }
+                }
+
+                WriteAllBytesAtomic(png, pngBytes);
+                if (!forceRefresh)
+                    return png;
+
+                var contentHash = Convert.ToHexString(SHA256.HashData(pngBytes), 0, 6).ToLowerInvariant();
+                var versioned = Path.Combine(CacheDir, $"{key}_{contentHash}.png");
+                WriteAllBytesAtomic(versioned, pngBytes);
+                return versioned;
             }
             catch (Exception ex)
             {
                 App.LogError(ex, "ExtractSystemIcon.STA");
-                return null;
+                return File.Exists(png) ? png : null;
             }
         }
     }
 
-    private static void DeleteSystemIconCacheFiles(string key, string? keepPath)
+    private static string? ExtractRecycleBinIcon(bool forceRefresh)
+    {
+        bool isEmpty = IsRecycleBinEmpty();
+        var (iconFile, iconIndex) = ResolveRecycleBinIconResource(isEmpty);
+        var key = StableKey($"sys|recyclebin|{(isEmpty ? "empty" : "full")}|{iconFile.ToLowerInvariant()}|{iconIndex}");
+        var png = Path.Combine(CacheDir, key + ".png");
+
+        if (!forceRefresh && File.Exists(png))
+            return png;
+
+        if (TryExtractIconResourceToPng(iconFile, iconIndex, png))
+            return png;
+
+        try
+        {
+            var fallbackBytes = StaTaskRunner.RunSync(() => ExtractSystemIconBytesCore(RecycleBinClsid));
+            if (fallbackBytes is { Length: > 0 })
+            {
+                WriteAllBytesAtomic(png, fallbackBytes);
+                return png;
+            }
+        }
+        catch (Exception ex)
+        {
+            App.LogError(ex, "ExtractRecycleBinIcon.Fallback");
+        }
+
+        return File.Exists(png) ? png : null;
+    }
+
+    internal static bool IsRecycleBinEmpty()
     {
         try
         {
-            foreach (var file in Directory.GetFiles(CacheDir, key + "*.png"))
-            {
-                if (keepPath is not null && string.Equals(file, keepPath, StringComparison.OrdinalIgnoreCase))
-                    continue;
-                try { File.Delete(file); } catch { }
-            }
+            var info = new Shell32.SHQUERYRBINFO { cbSize = Marshal.SizeOf<Shell32.SHQUERYRBINFO>() };
+            if (Shell32.SHQueryRecycleBin(null, ref info) == 0)
+                return info.i64NumItems <= 0 && info.i64Size <= 0;
         }
         catch { }
+        return true;
+    }
+
+    internal static (string IconFile, int IconIndex) ResolveRecycleBinIconResource(bool isEmpty)
+    {
+        var valueName = isEmpty ? "empty" : "full";
+        try
+        {
+            using var hkcu = Registry.CurrentUser.OpenSubKey(RecycleBinRegistrySubKey);
+            var raw = hkcu?.GetValue(valueName) as string;
+            if (TryParseIconLocation(raw, out var file, out var index) && File.Exists(file))
+                return (file, index);
+        }
+        catch { }
+
+        try
+        {
+            using var hklm = Registry.LocalMachine.OpenSubKey(RecycleBinClassesSubKey);
+            var raw = hklm?.GetValue(valueName) as string;
+            if (TryParseIconLocation(raw, out var file, out var index) && File.Exists(file))
+                return (file, index);
+        }
+        catch { }
+
+        var imageres = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "imageres.dll");
+        return (imageres, isEmpty ? -55 : -54);
+    }
+
+    internal static bool TryParseIconLocation(string? raw, out string iconFile, out int iconIndex)
+    {
+        iconFile = string.Empty;
+        iconIndex = 0;
+        if (string.IsNullOrWhiteSpace(raw))
+            return false;
+
+        var expanded = Environment.ExpandEnvironmentVariables(raw.Trim());
+        var comma = expanded.LastIndexOf(',');
+        if (comma > 0 && int.TryParse(expanded[(comma + 1)..].Trim(), out var parsedIndex))
+        {
+            iconFile = expanded[..comma].Trim().Trim('"');
+            iconIndex = parsedIndex;
+            return !string.IsNullOrWhiteSpace(iconFile);
+        }
+
+        iconFile = expanded.Trim('"');
+        return !string.IsNullOrWhiteSpace(iconFile);
+    }
+
+    private static bool TryExtractIconResourceToPng(string iconFile, int iconIndex, string targetPng)
+    {
+        if (string.IsNullOrWhiteSpace(iconFile) || !File.Exists(iconFile))
+            return false;
+
+        IntPtr large = IntPtr.Zero;
+        IntPtr small = IntPtr.Zero;
+        try
+        {
+            int hr = Shell32.SHDefExtractIconW(iconFile, iconIndex, 0, out large, out small, 64);
+            var hIcon = hr == 0 && large != IntPtr.Zero ? large : IntPtr.Zero;
+            if (hIcon == IntPtr.Zero)
+            {
+                if (large != IntPtr.Zero) { User32.DestroyIcon(large); large = IntPtr.Zero; }
+                if (small != IntPtr.Zero) { User32.DestroyIcon(small); small = IntPtr.Zero; }
+                var count = Shell32.ExtractIconEx(iconFile, iconIndex, out large, out small, 1);
+                if (count > 0)
+                    hIcon = large != IntPtr.Zero ? large : small;
+            }
+
+            if (hIcon == IntPtr.Zero)
+                return false;
+
+            using var icon = Icon.FromHandle(hIcon);
+            using var bmp = icon.ToBitmap();
+            using var ms = new MemoryStream();
+            bmp.Save(ms, ImageFormat.Png);
+            WriteAllBytesAtomic(targetPng, ms.ToArray());
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            if (large != IntPtr.Zero) User32.DestroyIcon(large);
+            if (small != IntPtr.Zero) User32.DestroyIcon(small);
+        }
+    }
+
+    private static void WriteAllBytesAtomic(string targetPath, byte[] bytes)
+    {
+        var dir = Path.GetDirectoryName(targetPath);
+        if (!string.IsNullOrEmpty(dir))
+            Directory.CreateDirectory(dir);
+        var tempPath = Path.Combine(dir ?? CacheDir, $".tmp_{Guid.NewGuid():N}.png");
+        try
+        {
+            File.WriteAllBytes(tempPath, bytes);
+            File.Move(tempPath, targetPath, overwrite: true);
+        }
+        finally
+        {
+            try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+        }
     }
 
     /// <summary>在 STA 线程上执行真正的图标提取。用 SHGFI_ICON 直接拿 hIcon(不走 COM 系统图像列表——
     /// 后者在托管环境无论 MTA/STA 都返回 E_NOINTERFACE)。系统虚拟项 CLSID 已在 Load 迁移为当前有效值,
     /// 故 SHGFI_ICON 对此电脑/回收站/控制面板/网络均能返回真实图标。</summary>
-    private static string? ExtractSystemIconCore(string clsidPath, string png)
+    private static byte[]? ExtractSystemIconBytesCore(string clsidPath)
     {
         if (Shell32.SHParseDisplayName(clsidPath, IntPtr.Zero, out var pidl, 0, out _) != 0
             || pidl == IntPtr.Zero) return null;
@@ -241,8 +391,9 @@ public class IconExtractorService : IIconExtractorService
             {
                 using var icon = Icon.FromHandle(info.hIcon);
                 using var bmp = icon.ToBitmap();
-                bmp.Save(png, ImageFormat.Png);
-                return png;
+                using var ms = new MemoryStream();
+                bmp.Save(ms, ImageFormat.Png);
+                return ms.ToArray();
             }
             finally { User32.DestroyIcon(info.hIcon); }
         }

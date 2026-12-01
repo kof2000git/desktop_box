@@ -71,6 +71,53 @@ public class ShellChangeNotifierTests
         source.Should().Contain("if (disp.HasShutdownStarted || disp.HasShutdownFinished) return;");
     }
 
+    [Fact]
+    public void IconExtractor_RecycleBinEmptyAndFull_ResolveDistinctValidResources()
+    {
+        var emptyRes = IconExtractorService.ResolveRecycleBinIconResource(isEmpty: true);
+        var fullRes = IconExtractorService.ResolveRecycleBinIconResource(isEmpty: false);
+
+        File.Exists(emptyRes.IconFile).Should().BeTrue();
+        File.Exists(fullRes.IconFile).Should().BeTrue();
+        emptyRes.Should().NotBe(fullRes, "empty and full Recycle Bin states must map to distinct icon resources");
+    }
+
+    [Fact]
+    public void IconExtractor_TryParseIconLocation_HandlesEnvironmentVariablesAndQuotes()
+    {
+        IconExtractorService.TryParseIconLocation("\"%SystemRoot%\\System32\\imageres.dll\",-55", out var file, out var index)
+            .Should().BeTrue();
+        file.Should().EndWithEquivalentOf("imageres.dll");
+        file.Should().NotContain("\"");
+        index.Should().Be(-55);
+    }
+
+    [Fact]
+    public void IconExtractor_SystemIconForceRefreshThenNormalExtract_PreservesExistingCacheFile()
+    {
+        var extractor = new IconExtractorService();
+        const string thisPcClsid = "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
+        const string recycleBinClsid = "::{645FF040-5081-101B-9F08-00AA002F954E}";
+
+        var refreshedThisPc = extractor.Extract(thisPcClsid, forceRefresh: true);
+        var refreshedRecycle = extractor.Extract(recycleBinClsid, forceRefresh: true);
+
+        refreshedThisPc.Should().NotBeNullOrEmpty();
+        refreshedRecycle.Should().NotBeNullOrEmpty();
+        File.Exists(refreshedThisPc!).Should().BeTrue();
+        File.Exists(refreshedRecycle!).Should().BeTrue();
+
+        // 模拟右键“添加系统图标盒子”触发普通 Extract(forceRefresh: false)：
+        // 绝不能删除前一个盒子正在引用的系统图标缓存文件！
+        var secondThisPc = extractor.Extract(thisPcClsid, forceRefresh: false);
+        var secondRecycle = extractor.Extract(recycleBinClsid, forceRefresh: false);
+
+        File.Exists(refreshedThisPc!).Should().BeTrue("adding a second system icons box must not delete existing box's cached icon file");
+        File.Exists(refreshedRecycle!).Should().BeTrue("Recycle Bin cached icon file must remain intact across boxes");
+        File.Exists(secondThisPc!).Should().BeTrue();
+        File.Exists(secondRecycle!).Should().BeTrue();
+    }
+
     private static string ReadRepositoryFile(params string[] parts)
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);

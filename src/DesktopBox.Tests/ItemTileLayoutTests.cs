@@ -100,6 +100,52 @@ public class ItemTileLayoutTests
 
             FindAncestor<Button>(hit).Should().BeSameAs(button);
             FindAncestor<Thumb>(hit).Should().BeNull();
+
+            foreach (var name in new[] { "PinBtn", "CollapseBtn", "ToggleIconsBtn" })
+            {
+                var btn = (Button)control.FindName(name);
+                btn.Should().NotBeNull($"{name} must exist in BoxControl header");
+                var center = btn.TranslatePoint(new Point(btn.ActualWidth / 2, btn.ActualHeight / 2), control);
+                var topEdge = btn.TranslatePoint(new Point(btn.ActualWidth / 2, 2), control);
+                FindAncestor<Button>(VisualTreeHelper.HitTest(control, center)?.VisualHit).Should().BeSameAs(btn);
+                FindAncestor<Thumb>(VisualTreeHelper.HitTest(control, topEdge)?.VisualHit).Should().BeNull($"{name} top edge must not be covered by North resize thumb");
+            }
+        });
+    }
+
+    [Fact]
+    public void BoxControl_WhenCollapsed_HeaderTextAndButtonsAreNotClipped()
+    {
+        RunOnSta(() =>
+        {
+            var box = new BoxViewModel(new Box { Name = "桌面整理", Width = 360, Height = 280 });
+            box.ToggleCollapse();
+
+            var control = new BoxControl
+            {
+                DataContext = box,
+                Width = box.Width,
+                Height = BoxViewModel.CollapsedDipHeight
+            };
+            var size = new Size(box.Width, BoxViewModel.CollapsedDipHeight);
+            control.Measure(size);
+            control.Arrange(new Rect(size));
+            control.UpdateLayout();
+
+            var headerBorder = (Border)control.FindName("HeaderBorder");
+            var titleBlock = FindVisualChildren<TextBlock>(headerBorder).First();
+            var pinBtn = (Button)control.FindName("PinBtn");
+            var collapseBtn = (Button)control.FindName("CollapseBtn");
+            var toggleIconsBtn = (Button)control.FindName("ToggleIconsBtn");
+
+            foreach (var elem in new FrameworkElement[] { titleBlock, pinBtn, collapseBtn, toggleIconsBtn })
+            {
+                var topLeft = elem.TranslatePoint(new Point(0, 0), control);
+                var bottomRight = elem.TranslatePoint(new Point(elem.ActualWidth, elem.ActualHeight), control);
+
+                topLeft.Y.Should().BeGreaterThanOrEqualTo(4, $"{elem} must have top breathing room when collapsed");
+                bottomRight.Y.Should().BeLessThanOrEqualTo(control.ActualHeight - 4, $"{elem} must not be clipped at bottom when collapsed");
+            }
         });
     }
 

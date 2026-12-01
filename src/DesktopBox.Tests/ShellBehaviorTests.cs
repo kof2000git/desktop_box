@@ -212,7 +212,7 @@ public class ShellBehaviorTests
         xaml.Should().Contain("LostMouseCapture=\"OnLostMouseCapture\"");
         xaml.Should().Contain("MouseEnter=\"OnBoxMouseEnter\"");
         xaml.Should().Contain("MouseLeave=\"OnBoxMouseLeave\"");
-        xaml.Should().Contain("Height=\"10\" Margin=\"0,0,44,0\"");
+        xaml.Should().Contain("Height=\"10\" Margin=\"24,0,98,0\"");
         xaml.Should().Contain("Width=\"10\"");
         xaml.Should().Contain("Tag=\"S\"");
         xaml.Should().Contain("Height=\"18\" Margin=\"12,0,12,4\"");

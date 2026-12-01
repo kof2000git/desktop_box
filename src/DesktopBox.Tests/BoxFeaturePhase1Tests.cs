@@ -1,8 +1,11 @@
 using System;
 using System.IO;
+using System.Linq;
 using DesktopBox.Models;
+using DesktopBox.Services;
 using DesktopBox.ViewModels;
 using FluentAssertions;
+using Moq;
 using Xunit;
 
 namespace DesktopBox.Tests;
@@ -10,7 +13,7 @@ namespace DesktopBox.Tests;
 public class BoxFeaturePhase1Tests
 {
     [Fact]
-    public void ToggleCollapse_WhenCollapsed_SetsHeightTo36AndRemembersRestoreHeight()
+    public void ToggleCollapse_WhenCollapsed_SetsHeightToCollapsedDipHeightAndRemembersRestoreHeight()
     {
         var box = new Box
         {
@@ -27,7 +30,7 @@ public class BoxFeaturePhase1Tests
         vm.ToggleCollapse();
 
         vm.IsCollapsed.Should().BeTrue();
-        vm.Height.Should().Be(36);
+        vm.Height.Should().Be(BoxViewModel.CollapsedDipHeight);
         vm.RestoreHeight.Should().Be(280);
 
         // 再次执行展开
@@ -35,6 +38,70 @@ public class BoxFeaturePhase1Tests
 
         vm.IsCollapsed.Should().BeFalse();
         vm.Height.Should().Be(280);
+    }
+
+    [Theory]
+    [InlineData(1.0, 46)]
+    [InlineData(1.25, 58)]
+    [InlineData(1.5, 69)]
+    [InlineData(2.0, 92)]
+    public void ToggleCollapse_ScalesHeightByDpi_AndRestoresOriginalHeight(double dpiScaleY, double expectedPx)
+    {
+        var vm = new BoxViewModel(new Box { Name = "高分屏折叠测试", Height = 320 });
+
+        vm.ToggleCollapse(dpiScaleY);
+
+        vm.IsCollapsed.Should().BeTrue();
+        vm.Height.Should().Be(expectedPx);
+        vm.RestoreHeight.Should().Be(320);
+
+        vm.ToggleCollapse(dpiScaleY);
+
+        vm.IsCollapsed.Should().BeFalse();
+        vm.Height.Should().Be(320);
+    }
+
+    [Fact]
+    public void SettingsViewModel_TogglingAutoHideAtEdge_UpdatesConfigAndLiveBoxes()
+    {
+        var cfg = new AppConfig();
+        cfg.Boxes.Add(new Box { Name = "Box1", AutoHideAtEdge = true });
+        cfg.Boxes.Add(new Box { Name = "Box2", AutoHideAtEdge = true });
+
+        var store = new Mock<IPersistenceService>();
+        store.Setup(s => s.Load()).Returns(cfg);
+
+        var parser = new Mock<IDropParserService>();
+        var icon = new Mock<IIconExtractorService>();
+        var organize = new Mock<IOrganizeService>();
+        organize.Setup(o => o.ScanAndCategorize()).Returns(new System.Collections.Generic.List<(string Path, string Category)>());
+        var categorizer = new Mock<ICategorizerService>();
+        var desktopIcons = new Mock<IDesktopIconsService>();
+        var localizer = new Mock<ILocalizerService>();
+        localizer.Setup(l => l[It.IsAny<string>()]).Returns((string k) => k);
+        var shellChange = new Mock<IShellChangeNotifierService>();
+        var startup = new Mock<IStartupService>();
+        var theme = new Mock<IThemeService>();
+
+        using var mainVm = new MainViewModel(
+            store.Object, parser.Object, icon.Object, organize.Object,
+            categorizer.Object, desktopIcons.Object, localizer.Object, shellChange.Object);
+        mainVm.LoadCommand.Execute(null);
+
+        var settingsVm = new SettingsViewModel(startup.Object, theme.Object, store.Object, localizer.Object, mainVm);
+        settingsVm.AutoHideAtEdge.Should().BeTrue();
+
+        // 全局切换为“贴边不隐藏”
+        settingsVm.AutoHideAtEdge = false;
+
+        cfg.Settings.AutoHideAtEdge.Should().BeFalse();
+        mainVm.Boxes.Should().OnlyContain(b => !b.AutoHideAtEdge);
+        store.Verify(s => s.Save(cfg), Times.Once);
+
+        // 单个盒子仍可独立切换为“贴边自动隐藏”
+        mainVm.Boxes[0].AutoHideAtEdge = true;
+        mainVm.Boxes[0].AutoHideAtEdge.Should().BeTrue();
+        mainVm.Boxes[1].AutoHideAtEdge.Should().BeFalse();
     }
 
     [Fact]

@@ -114,14 +114,13 @@ public class ShellChangeNotifierService : IShellChangeNotifierService, IDisposab
         ShouldRefreshSystemIcons(ShellNotificationScope.GlobalSystem, events)
         || ShouldRefreshSystemIcons(ShellNotificationScope.RecycleBin, events);
 
-    /// <summary>节流合并:短时间内可能连发多个通知(回收站清空连发 CREATE/DELETE/UPDATE),
-    /// 用 400ms 延迟合并为一次回调。单次 Timer(period=Infinite)复用时必须重新 Change 才会再次触发。</summary>
+    /// <summary>防抖合并:短时间内可能连发多个通知(回收站清空连发 CREATE/DELETE/UPDATE),
+    /// 每次收到新通知顺延 400ms，确保在整批清空/删除彻底完成后再触发图标重提。</summary>
     private void ScheduleFire()
     {
         lock (_timerGate)
         {
             if (_disposed) return;
-            if (_iconPending) return;
             _iconPending = true;
             if (_iconThrottle is null)
                 _iconThrottle = new Timer(_ => FireSystemIconChanged(), null, 400, Timeout.Infinite);
@@ -134,7 +133,7 @@ public class ShellChangeNotifierService : IShellChangeNotifierService, IDisposab
     {
         lock (_timerGate)
         {
-            if (_disposed) return;
+            if (_disposed || !_iconPending) return;
             _iconPending = false;
         }
         InvokeOnDispatcher(SystemIconChanged);

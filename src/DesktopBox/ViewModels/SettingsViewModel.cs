@@ -10,6 +10,7 @@ public partial class SettingsViewModel : ObservableObject
     private readonly IThemeService _theme;
     private readonly IPersistenceService _store;
     private readonly ILocalizerService _localizer;
+    private readonly MainViewModel? _mainVm;
     private bool _persistedFollowSystemTheme;
     private bool _persistedIsDark;
     private string _persistedLanguage = "auto";
@@ -24,6 +25,7 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private string _language = "auto";
     [ObservableProperty] private bool _multiBoxOrganize;
     [ObservableProperty] private bool _doubleClickDesktopToggle = true;
+    [ObservableProperty] private bool _autoHideAtEdge = true;
     [ObservableProperty] private bool _autoRouteNewFiles = true;
     [ObservableProperty] private bool _realtimeSyncDesktop = true;
 
@@ -34,12 +36,13 @@ public partial class SettingsViewModel : ObservableObject
         set => Language = value switch { 1 => "zh-CN", 2 => "en-US", _ => "auto" };
     }
 
-    public SettingsViewModel(IStartupService startup, IThemeService theme, IPersistenceService store, ILocalizerService localizer)
+    public SettingsViewModel(IStartupService startup, IThemeService theme, IPersistenceService store, ILocalizerService localizer, MainViewModel? mainVm = null)
     {
         _startup = startup;
         _theme = theme;
         _store = store;
         _localizer = localizer;
+        _mainVm = mainVm;
 
         var cfg = store.Load();
         // Prefer live registry state; config is a durable preference used to re-apply after upgrades/moves.
@@ -50,6 +53,7 @@ public partial class SettingsViewModel : ObservableObject
         _language = string.IsNullOrEmpty(cfg.Settings.Language) ? "auto" : cfg.Settings.Language;
         _multiBoxOrganize = cfg.Settings.MultiBoxOrganize;
         _doubleClickDesktopToggle = cfg.Settings.DoubleClickDesktopToggle;
+        _autoHideAtEdge = cfg.Settings.AutoHideAtEdge;
         _autoRouteNewFiles = cfg.Settings.AutoRouteNewFiles;
         _realtimeSyncDesktop = cfg.Settings.RealtimeSyncDesktop;
 
@@ -82,6 +86,24 @@ public partial class SettingsViewModel : ObservableObject
             var cfg = _store.Load();
             cfg.Settings.DoubleClickDesktopToggle = value;
             _store.Save(cfg);
+        }
+        catch (Exception ex)
+        {
+            ReportPersistenceFailure(ex);
+        }
+    }
+
+    partial void OnAutoHideAtEdgeChanged(bool value)
+    {
+        if (_isRollingBack) return;
+        try
+        {
+            var cfg = _store.Load();
+            cfg.Settings.AutoHideAtEdge = value;
+            foreach (var b in cfg.Boxes)
+                b.AutoHideAtEdge = value;
+            _store.Save(cfg);
+            _mainVm?.SetAllBoxesAutoHide(value, save: false);
         }
         catch (Exception ex)
         {

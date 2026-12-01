@@ -56,6 +56,7 @@
     <!-- 贴边隐藏与卷帘折叠 -->
     <s:String x:Key="box.menu.collapse">卷帘折叠</s:String>
     <s:String x:Key="box.menu.autoHide">贴边自动隐藏</s:String>
+    <s:String x:Key="tip.autoHide">图钉固定：亮起时贴边不隐藏，熄灭时贴边自动隐藏</s:String>
     <s:String x:Key="tip.collapse">折叠/展开盒子</s:String>
     <!-- tooltip -->
     <s:String x:Key="tip.toggleIcons">显示/隐藏桌面图标</s:String>
@@ -67,6 +68,7 @@
     <s:String x:Key="settings.autoStart">开机自启动</s:String>
     <s:String x:Key="settings.multiBoxOrganize">一键整理使用多独立盒子（默认单窗口多标签）</s:String>
     <s:String x:Key="settings.doubleClickDesktopToggle">双击桌面空白处快速隐藏/显示全部盒子</s:String>
+    <s:String x:Key="settings.autoHideAtEdge">盒子贴近屏幕边缘时自动隐藏（也可在盒子右上角图钉单独开关）</s:String>
     <s:String x:Key="settings.autoRouteNewFiles">新文件/下载文件自动收纳进抽屉</s:String>
     <s:String x:Key="settings.realtimeSyncDesktop">实时双向同步外部文件删改（重命名/删除）</s:String>
     <s:String x:Key="settings.followTheme">跟随系统深浅色</s:String>

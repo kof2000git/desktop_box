@@ -23,6 +23,28 @@ public static class Shell32
     public static extern uint ExtractIconEx(string lpszFile, int nIconIndex,
         out IntPtr phiconLarge, out IntPtr phiconSmall, uint nIcons);
 
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    public static extern int SHDefExtractIconW(
+        [MarshalAs(UnmanagedType.LPWStr)] string pszIconFile,
+        int iIndex,
+        uint uFlags,
+        out IntPtr phiconLarge,
+        out IntPtr phiconSmall,
+        uint nIconSize);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SHQUERYRBINFO
+    {
+        public int cbSize;
+        public long i64Size;
+        public long i64NumItems;
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    public static extern int SHQueryRecycleBin(
+        [MarshalAs(UnmanagedType.LPWStr)] string? pszRootPath,
+        ref SHQUERYRBINFO pSHQueryRBInfo);
+
     /// <summary>把解析名(如 ::{CLSID})解析为 PIDL。成功返回 0。</summary>
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     public static extern int SHParseDisplayName(

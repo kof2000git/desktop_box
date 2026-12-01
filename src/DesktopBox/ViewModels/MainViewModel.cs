@@ -58,6 +58,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>读取当前持久化配置。</summary>
     public AppSettings GetSettings() => _store.Load().Settings;
 
+    /// <summary>统一设置所有盒子的贴边自动隐藏状态。</summary>
+    public void SetAllBoxesAutoHide(bool autoHide, bool save = true)
+    {
+        foreach (var b in Boxes.ToList())
+            b.AutoHideAtEdge = autoHide;
+        if (save) ScheduleSave();
+    }
+
     /// <summary>把新建/加载的盒子加入集合并同步当前全局视图模式。</summary>
     private void AddBoxSynced(BoxViewModel box)
     {
@@ -536,7 +544,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
         AddBoxSynced(new BoxViewModel(new Box
         {
             Name = $"盒子 {Boxes.Count + 1}",
-            Order = Boxes.Count
+            Order = Boxes.Count,
+            AutoHideAtEdge = GetSettings().AutoHideAtEdge
         }));
         ScheduleSave();
     }
@@ -883,7 +892,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
                     Width = BoxW,
                     Height = h,
                     X = curX,
-                    Y = curY
+                    Y = curY,
+                    AutoHideAtEdge = GetSettings().AutoHideAtEdge
                 });
                 AddBoxSynced(box);
                 curY += h + GapY;
@@ -922,7 +932,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 Width = BoxW,
                 Height = h,
                 X = curX,
-                Y = curY
+                Y = curY,
+                AutoHideAtEdge = GetSettings().AutoHideAtEdge
             });
             AddBoxSynced(sysBox);
             touchedBoxes.Add(sysBox);
@@ -995,7 +1006,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 Width = defaultW,
                 Height = defaultH,
                 X = defaultX,
-                Y = defaultY
+                Y = defaultY,
+                AutoHideAtEdge = GetSettings().AutoHideAtEdge
             });
             AddBoxSynced(box);
         }
@@ -1109,7 +1121,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 Width = defaultW,
                 Height = defaultH,
                 X = defaultX,
-                Y = defaultY
+                Y = defaultY,
+                AutoHideAtEdge = GetSettings().AutoHideAtEdge
             });
             AddBoxSynced(box);
         }
@@ -1269,7 +1282,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
 
-        var box = new BoxViewModel(new Box { Key = "box.sysicons", Name = _localizer["box.sysicons"], Width = 240, Height = 200 });
+        var box = new BoxViewModel(new Box
+        {
+            Key = "box.sysicons",
+            Name = _localizer["box.sysicons"],
+            Width = 240,
+            Height = 200,
+            AutoHideAtEdge = GetSettings().AutoHideAtEdge
+        });
         var items = new List<BoxItem>();
         foreach (var def in SystemIcons.Definitions)
         {
@@ -1287,6 +1307,17 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         PlaceBoxAtNextSlot(box);
         AddBoxSynced(box);
+
+        // 同时顺带修复其他盒子中缓存路径可能已失效的系统图标，避免跨盒子状态不一致
+        foreach (var existingSys in CollectSystemIconItems())
+        {
+            if (!items.Contains(existingSys) &&
+                (string.IsNullOrEmpty(existingSys.IconCachePath) || !File.Exists(existingSys.IconCachePath)))
+            {
+                items.Add(existingSys);
+            }
+        }
+
         Save();
         ExtractIconsInBackground(items);
     }
@@ -1364,7 +1395,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 X = baseX + (i % 4) * 30,
                 Y = baseY + (i / 4) * 30,
                 Width = box.Width,
-                Height = box.Height
+                Height = box.Height,
+                AutoHideAtEdge = box.AutoHideAtEdge
             });
             foreach (var it in tab.Items.ToList()) { it.BoxId = nb.Id; nb.Items.Add(it); }
             created.Add(nb);
@@ -1416,6 +1448,54 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     private void ExtractIconAsync(BoxItem item) => ExtractIconsInBackground(new List<BoxItem> { item });
 
+    /// <summary>当某个磁贴发现其缓存图标文件缺失时，异步自愈重建图标并持久化。</summary>
+    public void HealMissingIcon(BoxItem item)
+    {
+        if (_disposed || item.Type == ItemType.Url || string.IsNullOrWhiteSpace(item.TargetPath))
+            return;
+        Task.Run(() =>
+        {
+            try
+            {
+                var icon = _icon.Extract(item.TargetPath);
+                if (string.IsNullOrEmpty(icon)) return;
+                var disp = Application.Current?.Dispatcher;
+                if (disp is null || disp.HasShutdownStarted) return;
+                disp.BeginInvoke(new Action(() =>
+                {
+                    if (!string.Equals(item.IconCachePath, icon, StringComparison.OrdinalIgnoreCase))
+                    {
+                        item.IconCachePath = icon;
+                        ScheduleSave();
+                    }
+                    else
+                    {
+                        // 路径相同但文件刚恢复创建时，强制触发一次通知刷新图像
+                        item.IconCachePath = null;
+                        item.IconCachePath = icon;
+                    }
+                }));
+            }
+            catch { }
+        });
+    }
+
+    /// <summary>在执行系统右键菜单命令(如清空回收站、删除文件)后主动延时刷新系统图标状态。</summary>
+    public void ScheduleDelayedSystemIconRefresh()
+    {
+        if (_disposed) return;
+        RefreshSystemIcons();
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(700).ConfigureAwait(false);
+                if (!_disposed) RefreshSystemIcons();
+            }
+            catch { }
+        });
+    }
+
     /// <summary>收到 shell 变化通知(回收站清空/还原、系统图标列表更新等)后,
     /// 重新提取所有系统图标(回收站空/满、此电脑盘符等状态会变)。forceRefresh=true 强制删旧缓存。</summary>
     private void RefreshSystemIcons()
@@ -1440,17 +1520,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     private List<BoxItem> CollectSystemIconItems()
     {
-        var sysItems = new List<BoxItem>();
-        foreach (var b in Boxes)
-        {
-            var src = b.IsTabbed ? b.Tabs.SelectMany(t => t.Items) : b.Items;
-            foreach (var it in src)
-            {
-                if (it.TargetPath.StartsWith("::", StringComparison.Ordinal))
-                    sysItems.Add(it);
-            }
-        }
-        return sysItems;
+        return AllItems()
+            .Where(it => it.Type == ItemType.SystemIcon || it.TargetPath.StartsWith("::", StringComparison.Ordinal))
+            .ToList();
     }
 
     private void RefreshSystemIconsLoop(List<BoxItem> initialItems)
@@ -1491,8 +1563,16 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 var affected = target.Items;
                 disp.BeginInvoke(new Action(() =>
                 {
+                    bool changed = false;
                     foreach (var it in affected)
-                        it.IconCachePath = icon;
+                    {
+                        if (!string.Equals(it.IconCachePath, icon, StringComparison.OrdinalIgnoreCase))
+                        {
+                            it.IconCachePath = icon;
+                            changed = true;
+                        }
+                    }
+                    if (changed) ScheduleSave();
                 }));
             }
             catch (Exception ex) { App.LogError(ex, "RefreshSystemIcons.Extract"); }
