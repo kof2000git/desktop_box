@@ -210,7 +210,7 @@ public partial class MainWindow : Window
             {
                 window.SetVisible(true);
             }
-            _desktopCanvasWindow?.SetVisible(true);
+            _desktopCanvasWindow?.SetVisible(!_vm.DesktopIconsVisible);
         }
         // 用户显式点"显示盒子"：绕过防抖强制重建 + 落诊断日志，看窗到底建没建。
         RefreshDesktopLayer(force: true);
@@ -283,7 +283,7 @@ public partial class MainWindow : Window
         {
             window.SetVisible(!_allBoxesHidden);
         }
-        _desktopCanvasWindow?.SetVisible(!_allBoxesHidden);
+        _desktopCanvasWindow?.SetVisible(!_allBoxesHidden && !_vm.DesktopIconsVisible);
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -296,6 +296,8 @@ public partial class MainWindow : Window
     {
         try
         {
+            // 显示原生桌面图标时隐藏自绘桌面画板，避免图标重叠与拦截鼠标；隐藏原生图标时恢复自绘桌面画板。
+            _desktopCanvasWindow?.SetVisible(!_allBoxesHidden && !_vm.DesktopIconsVisible);
             // 显隐切换会重建 DefView：原来 0/120/450ms 三连刷会和 explorer 重建竞态导致闪烁。
             // 改为立即一次 + 500ms 后防抖一次。
             RefreshDesktopLayer();
@@ -341,6 +343,7 @@ public partial class MainWindow : Window
         if (_desktopCanvasWindow is not null && _desktopCanvasWindow.IsHandleAlive)
         {
             _desktopCanvasWindow.SendToBottom();
+            _desktopCanvasWindow.SetVisible(!_allBoxesHidden && !_vm.DesktopIconsVisible);
             return;
         }
 
@@ -349,6 +352,7 @@ public partial class MainWindow : Window
             _desktopCanvasWindow?.Dispose();
             _desktopCanvasWindow = new DesktopCanvasWindow(_vm, host);
             _desktopCanvasWindow.SendToBottom();
+            _desktopCanvasWindow.SetVisible(!_allBoxesHidden && !_vm.DesktopIconsVisible);
         }
         catch (Exception ex)
         {
@@ -375,11 +379,12 @@ public partial class MainWindow : Window
         if (prev != _desktopHost)
             Services.LogService.Info("DesktopHost.Resolve", $"host 切换 0x{prev:X} -> 0x{_desktopHost:X} boxes={_vm.Boxes.Count}");
 
-        // 方案 1 全托管模式：确保隐藏原生桌面图标 SysListView32，杜绝抽屉与桌面图标重复！
+        // 仅当 DesktopIconsVisible == false（默认全托管模式）时才强制隐藏原生桌面图标 SysListView32；
+        // 若用户显式点击了“显示桌面图标”眼睛按钮，不得在刷新桌面层时把它又关掉。
         try
         {
             var desktopIcons = App.Services.GetRequiredService<IDesktopIconsService>();
-            if (desktopIcons.AreIconsVisible)
+            if (!_vm.DesktopIconsVisible && desktopIcons.AreIconsVisible)
             {
                 desktopIcons.SetVisible(false);
             }

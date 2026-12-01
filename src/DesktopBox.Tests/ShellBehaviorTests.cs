@@ -119,6 +119,8 @@ public class ShellBehaviorTests
         source.Should().Contain("RepairBoxWindowsAfterDesktopIconToggle");
         source.Should().Contain("RepairBoxWindowsOnDesktopLayer");
         source.Should().Contain("GetDesktopHost(refresh: true)");
+        source.Should().Contain("!_vm.DesktopIconsVisible && desktopIcons.AreIconsVisible");
+        source.Should().Contain("_desktopCanvasWindow?.SetVisible(!_allBoxesHidden && !_vm.DesktopIconsVisible)");
     }
 
     [Fact]
