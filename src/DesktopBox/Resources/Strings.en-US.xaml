@@ -112,6 +112,7 @@
     <s:String x:Key="dialog.startupConfigFailed">The configuration file cannot be read right now. DesktopBox will exit to avoid overwriting data. Close any sync or security software holding the file, then try again:&#x0a;&#x0a;{0}</s:String>
     <s:String x:Key="notification.saveFailed">Configuration save failed. Recent changes may not be on disk: {0}</s:String>
     <s:String x:Key="dialog.sysIcons.exists">A "System Icons" box already exists.</s:String>
+    <s:String x:Key="dialog.sysIcons.existsInTab">"{0}" already has a "System Icons" tab. Switched to it.</s:String>
     <s:String x:Key="dialog.split.confirm">Split box "{0}" into {1} separate boxes?&#x0a;(Each tab becomes its own box, slightly offset so you can drag them apart.)</s:String>
 
     <s:String x:Key="dialog.organize.empty.first">No files needed tidying. Created the "Desktop Tidy" box and added system icons.</s:String>

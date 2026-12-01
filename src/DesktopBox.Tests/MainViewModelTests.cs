@@ -430,4 +430,38 @@ public class MainViewModelTests
         vm.DesktopItems.Should().BeEmpty();
         SpinWait.SpinUntil(() => Volatile.Read(ref saved) >= 1, TimeSpan.FromSeconds(3)).Should().BeTrue();
     }
+
+    [Fact]
+    public void AddSystemIconsBox_WhenSystemIconsTabAlreadyExists_SwitchesToExistingTabWithoutAddingBox()
+    {
+        var vm = NewVm();
+        var organizeBox = new BoxViewModel(new Box { Key = "box.organize", Name = "桌面整理" });
+        var appsTab = new BoxTab { Key = CategorizerService.Program, Name = "应用程序" };
+        var sysTab = new BoxTab { Key = "tab.sysicons", Name = "系统图标" };
+        organizeBox.Tabs.Add(appsTab);
+        organizeBox.Tabs.Add(sysTab);
+        organizeBox.SelectedTab = appsTab;
+        organizeBox.ToggleCollapse();
+        vm.Boxes.Add(organizeBox);
+
+        vm.AddSystemIconsBoxCommand.Execute(null);
+
+        vm.Boxes.Should().HaveCount(1);
+        organizeBox.SelectedTab.Should().BeSameAs(sysTab);
+        organizeBox.IsCollapsed.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Organize_WhenSystemIconsBoxAlreadyExists_DoesNotCreateDuplicateSystemIconsTab()
+    {
+        var vm = NewVm();
+        _organize.Setup(o => o.ScanAndCategorize()).Returns(new List<(string Path, string Category)>());
+        var sysBox = new BoxViewModel(new Box { Key = "box.sysicons", Name = "系统图标" });
+        vm.Boxes.Add(sysBox);
+
+        vm.OrganizeCommand.Execute(null);
+
+        var organizeBox = vm.Boxes.Single(b => b.Key == "box.organize");
+        organizeBox.Tabs.Should().NotContain(t => t.Key == "tab.sysicons");
+    }
 }

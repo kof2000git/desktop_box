@@ -916,8 +916,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
 
         bool sysAdded = false;
-        var sysBox = Boxes.FirstOrDefault(b => b.Key is "box.organize.sysicons" or "box.systemicons");
-        if (sysBox is null && touchedBoxes.Count > 0)
+        var sysBox = Boxes.FirstOrDefault(b => b.Key is "box.organize.sysicons" or "box.systemicons" or "box.sysicons");
+        bool hasSysTab = Boxes.Any(b => b.Tabs.Any(t => t.Key == "tab.sysicons"));
+        if (sysBox is null && !hasSysTab && touchedBoxes.Count > 0)
         {
             double h = 180;
             if (curY + h > workArea.Bottom - 20)
@@ -1174,10 +1175,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
         return tab;
     }
 
-    /// <summary>确保整理盒子有「系统图标」标签(此电脑/回收站/控制面板/网络)。已有则不动。</summary>
+    /// <summary>确保整理盒子有「系统图标」标签(此电脑/回收站/控制面板/网络)。已有(含独立系统图标盒子)则不动。</summary>
     private bool EnsureSystemIconsTab(BoxViewModel box, List<BoxItem> extracted)
     {
-        if (box.Tabs.Any(t => t.Key == "tab.sysicons")) return false;
+        if (box.Tabs.Any(t => t.Key == "tab.sysicons")
+            || Boxes.Any(b => b.Key is "box.sysicons" or "box.organize.sysicons" or "box.systemicons"))
+            return false;
         var tab = new BoxTab { Key = "tab.sysicons", Name = _localizer["tab.sysicons"] };
         foreach (var def in SystemIcons.Definitions)
         {
@@ -1276,9 +1279,21 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void AddSystemIconsBox()
     {
-        if (Boxes.Any(b => b.Key == "box.sysicons"))
+        if (Boxes.Any(b => b.Key is "box.sysicons" or "box.organize.sysicons" or "box.systemicons"))
         {
             InputDialog.Inform(_localizer["dialog.sysIcons.exists"]);
+            return;
+        }
+
+        // 整理盒子里已有「系统图标」标签时不再另建独立盒子，直接切到该标签，避免桌面上出现两份系统图标。
+        var hostBox = Boxes.FirstOrDefault(b => b.Tabs.Any(t => t.Key == "tab.sysicons"));
+        if (hostBox is not null)
+        {
+            hostBox.SelectedTab = hostBox.Tabs.First(t => t.Key == "tab.sysicons");
+            if (hostBox.IsCollapsed) hostBox.ToggleCollapse();
+            ScheduleSave();
+            var hostTitle = !string.IsNullOrEmpty(hostBox.Key) ? _localizer[hostBox.Key] : hostBox.Name;
+            InputDialog.Inform(string.Format(_localizer["dialog.sysIcons.existsInTab"], hostTitle));
             return;
         }
 

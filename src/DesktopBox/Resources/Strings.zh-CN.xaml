@@ -123,6 +123,7 @@
     <s:String x:Key="dialog.startupConfigFailed">配置文件当前无法读取，DesktopBox 将退出以避免覆盖数据。请关闭占用配置文件的同步或安全软件后重试：&#x0a;&#x0a;{0}</s:String>
     <s:String x:Key="notification.saveFailed">配置保存失败，当前改动可能尚未写入磁盘：{0}</s:String>
     <s:String x:Key="dialog.sysIcons.exists">已经存在「系统图标」盒子了。</s:String>
+    <s:String x:Key="dialog.sysIcons.existsInTab">「{0}」里已经有「系统图标」标签了，已为你切换到该标签。</s:String>
     <s:String x:Key="dialog.split.confirm">将盒子「{0}」拆分为 {1} 个独立盒子?&#x0a;(每个标签变成一个单独盒子,位置略有错开,可拖开)</s:String>
 
     <!-- 一键整理消息 -->
